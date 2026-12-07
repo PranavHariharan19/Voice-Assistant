@@ -4,6 +4,19 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import CryptoJS from "crypto-js";
 import { getVaultItems, createVaultItem, updateVaultItem, deleteVaultItem } from "../actions";
+import {
+  VaultCategory,
+  VaultAttachment,
+  TimelineEntry,
+  TimelineDraft,
+  createEmptyTimelineDraft,
+  hasTimelineDraftContent,
+  buildTimelineEntryFromDraft,
+  parseDecryptedContent,
+  fileToDataUrl,
+  sortTimelineEntries,
+} from "@/lib/vault-types";
+import { TimelineBuilder, TimelineViewer } from "@/components/vault-timeline";
 
 interface VaultItem {
   id: string;
@@ -14,97 +27,13 @@ interface VaultItem {
   created_at: string;
 }
 
-export interface VaultAttachment {
-  id: string;
-  name: string;
-  type: string;
-  size: number;
-  dataUrl: string;
-}
-
-export interface DecryptedVaultData {
-  text: string;
-  category: "note" | "receipt" | "media" | "document";
-  attachments: VaultAttachment[];
-}
-
-function parseDecryptedContent(raw: string): DecryptedVaultData {
-  try {
-    const trimmed = raw.trim();
-    if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
-      const parsed = JSON.parse(trimmed);
-      if (parsed.version === 2 || parsed.attachments !== undefined) {
-        return {
-          text: parsed.text || "",
-          category: parsed.category || (parsed.attachments?.length ? "receipt" : "note"),
-          attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
-        };
-      }
-    }
-  } catch {}
-
-  return {
-    text: raw,
-    category: "note",
-    attachments: [],
-  };
-}
-
-async function fileToDataUrl(file: File): Promise<VaultAttachment> {
-  return new Promise((resolve, reject) => {
-    // If it's an image larger than 1.5MB, scale down slightly via canvas to keep uploads ultra-fast
-    if (file.type.startsWith("image/") && file.size > 1.5 * 1024 * 1024) {
-      const reader = new FileReader();
-      reader.onload = (e) => {
-        const img = new Image();
-        img.onload = () => {
-          const canvas = document.createElement("canvas");
-          let width = img.width;
-          let height = img.height;
-          const maxDim = 1920;
-          if (width > maxDim || height > maxDim) {
-            if (width > height) {
-              height = Math.round((height * maxDim) / width);
-              width = maxDim;
-            } else {
-              width = Math.round((width * maxDim) / height);
-              height = maxDim;
-            }
-          }
-          canvas.width = width;
-          canvas.height = height;
-          const ctx = canvas.getContext("2d");
-          ctx?.drawImage(img, 0, 0, width, height);
-          const dataUrl = canvas.toDataURL("image/jpeg", 0.85);
-          resolve({
-            id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-            name: file.name,
-            type: "image/jpeg",
-            size: Math.round((dataUrl.length * 3) / 4),
-            dataUrl,
-          });
-        };
-        img.onerror = reject;
-        img.src = e.target?.result as string;
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    } else {
-      const reader = new FileReader();
-      reader.onload = () => {
-        resolve({
-          id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-          name: file.name,
-          type: file.type || "application/octet-stream",
-          size: file.size,
-          dataUrl: reader.result as string,
-        });
-      };
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    }
-  });
-}
+const VAULT_CATEGORIES: { id: VaultCategory; label: string; icon: string }[] = [
+  { id: "note", label: "Note", icon: "📝" },
+  { id: "receipt", label: "Receipt", icon: "🧾" },
+  { id: "media", label: "Media", icon: "🖼️" },
+  { id: "document", label: "Document", icon: "📄" },
+  { id: "timeline", label: "Timeline", icon: "⏳" },
+];
 
 export default function VaultDashboard() {
   const [items, setItems] = useState<VaultItem[]>([]);
@@ -113,8 +42,12 @@ export default function VaultDashboard() {
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [createFormLoading, setCreateFormLoading] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
-  const [createCategory, setCreateCategory] = useState<"note" | "receipt" | "media" | "document">("note");
+  const [createCategory, setCreateCategory] = useState<VaultCategory>("note");
   const [createAttachments, setCreateAttachments] = useState<VaultAttachment[]>([]);
+  const [createTimelineEntries, setCreateTimelineEntries] = useState<TimelineEntry[]>([]);
+  const [createTimelineDraft, setCreateTimelineDraft] = useState<TimelineDraft>(() =>
+    createEmptyTimelineDraft()
+  );
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<VaultAttachment | null>(null);
 
@@ -122,8 +55,12 @@ export default function VaultDashboard() {
     id: string;
     title: string;
     content: string;
-    category: "note" | "receipt" | "media" | "document";
+    category: VaultCategory;
     attachments: VaultAttachment[];
+    timelineEntries: TimelineEntry[];
+    requires_item_password: boolean;
+    item_password_hash: string | null;
+    created_at: string;
   } | null>(null);
   
   const [passwordPromptItem, setPasswordPromptItem] = useState<{ item: VaultItem, action: "view" | "edit" } | null>(null);
@@ -131,10 +68,14 @@ export default function VaultDashboard() {
 
   const [editItem, setEditItem] = useState<VaultItem & {
     decryptedContent: string;
-    category: "note" | "receipt" | "media" | "document";
+    category: VaultCategory;
     attachments: VaultAttachment[];
+    timelineEntries: TimelineEntry[];
     enteredPassword?: string;
   } | null>(null);
+  const [editTimelineDraft, setEditTimelineDraft] = useState<TimelineDraft>(() =>
+    createEmptyTimelineDraft()
+  );
   const [editError, setEditError] = useState<string | null>(null);
   const [editFormLoading, setEditFormLoading] = useState(false);
 
@@ -233,19 +174,38 @@ export default function VaultDashboard() {
       return;
     }
 
-    if (!rawContent && createAttachments.length === 0) {
+    let finalTimelineEntries = [...createTimelineEntries];
+    if (createCategory === "timeline") {
+      if (hasTimelineDraftContent(createTimelineDraft)) {
+        finalTimelineEntries.push(buildTimelineEntryFromDraft(createTimelineDraft));
+      }
+      if (finalTimelineEntries.length === 0) {
+        setCreateError("Please add at least one timeline entry (text or media).");
+        setCreateFormLoading(false);
+        return;
+      }
+    } else if (!rawContent && createAttachments.length === 0) {
       setCreateError("Please provide some notes or upload at least one attachment.");
       setCreateFormLoading(false);
       return;
     }
 
     try {
-      const payload = JSON.stringify({
-        version: 2,
-        text: rawContent,
-        category: createCategory,
-        attachments: createAttachments,
-      });
+      const payload =
+        createCategory === "timeline"
+          ? JSON.stringify({
+              version: 3,
+              text: "",
+              category: "timeline",
+              attachments: [],
+              timelineEntries: finalTimelineEntries,
+            })
+          : JSON.stringify({
+              version: 2,
+              text: rawContent,
+              category: createCategory,
+              attachments: createAttachments,
+            });
 
       const encryptedContent = CryptoJS.AES.encrypt(payload, ENCRYPTION_KEY).toString();
       const requires_item_password = !!password;
@@ -265,6 +225,8 @@ export default function VaultDashboard() {
       } else {
         setShowCreateModal(false);
         setCreateAttachments([]);
+        setCreateTimelineEntries([]);
+        setCreateTimelineDraft(createEmptyTimelineDraft());
         setCreateCategory("note");
         loadItems(true);
       }
@@ -297,6 +259,10 @@ export default function VaultDashboard() {
         content: parsed.text,
         category: parsed.category,
         attachments: parsed.attachments,
+        timelineEntries: parsed.timelineEntries,
+        requires_item_password: item.requires_item_password,
+        item_password_hash: item.item_password_hash,
+        created_at: item.created_at,
       });
     } catch {
       alert("Failed to decrypt content.");
@@ -314,8 +280,10 @@ export default function VaultDashboard() {
         decryptedContent: parsed.text,
         category: parsed.category,
         attachments: parsed.attachments,
+        timelineEntries: parsed.timelineEntries,
         enteredPassword,
       });
+      setEditTimelineDraft(createEmptyTimelineDraft());
     } catch {
       alert("Failed to decrypt content for editing.");
     }
@@ -359,19 +327,38 @@ export default function VaultDashboard() {
       return;
     }
 
-    if (!rawContent && editItem.attachments.length === 0) {
+    let finalTimelineEntries = [...editItem.timelineEntries];
+    if (editItem.category === "timeline") {
+      if (hasTimelineDraftContent(editTimelineDraft)) {
+        finalTimelineEntries.push(buildTimelineEntryFromDraft(editTimelineDraft));
+      }
+      if (finalTimelineEntries.length === 0) {
+        setEditError("Please add at least one timeline entry (text or media).");
+        setEditFormLoading(false);
+        return;
+      }
+    } else if (!rawContent && editItem.attachments.length === 0) {
       setEditError("Please provide some content or upload at least one attachment.");
       setEditFormLoading(false);
       return;
     }
 
     try {
-      const payload = JSON.stringify({
-        version: 2,
-        text: rawContent,
-        category: editItem.category,
-        attachments: editItem.attachments,
-      });
+      const payload =
+        editItem.category === "timeline"
+          ? JSON.stringify({
+              version: 3,
+              text: "",
+              category: "timeline",
+              attachments: [],
+              timelineEntries: finalTimelineEntries,
+            })
+          : JSON.stringify({
+              version: 2,
+              text: rawContent,
+              category: editItem.category,
+              attachments: editItem.attachments,
+            });
 
       const encryptedContent = CryptoJS.AES.encrypt(payload, ENCRYPTION_KEY).toString();
       const requires_item_password = !!newPassword;
@@ -391,6 +378,7 @@ export default function VaultDashboard() {
         setEditError(res.error);
       } else {
         setEditItem(null);
+        setEditTimelineDraft(createEmptyTimelineDraft());
         loadItems(true);
       }
     } catch (err) {
@@ -399,6 +387,69 @@ export default function VaultDashboard() {
     } finally {
       setEditFormLoading(false);
     }
+  }
+
+  async function handleQuickAppendTimeline(newEntry: TimelineEntry) {
+    if (!viewItem) return;
+    const updatedEntries = [...viewItem.timelineEntries, newEntry];
+    const payload = JSON.stringify({
+      version: 3,
+      text: viewItem.content,
+      category: "timeline",
+      attachments: viewItem.attachments,
+      timelineEntries: updatedEntries,
+    });
+
+    const encryptedContent = CryptoJS.AES.encrypt(payload, ENCRYPTION_KEY).toString();
+    const newFormData = new FormData();
+    newFormData.append("id", viewItem.id);
+    newFormData.append("title", viewItem.title);
+    newFormData.append("content", encryptedContent);
+    newFormData.append("requires_item_password", viewItem.requires_item_password.toString());
+    if (viewItem.requires_item_password && viewItem.item_password_hash) {
+      newFormData.append("item_password_hash", viewItem.item_password_hash);
+    }
+
+    const res = await updateVaultItem(newFormData);
+    if (res.error) {
+      alert("Failed to save entry: " + res.error);
+      return;
+    }
+
+    setViewItem({
+      ...viewItem,
+      timelineEntries: updatedEntries,
+    });
+    loadItems(true);
+  }
+
+  function handleEditCategoryChange(newCategory: VaultCategory) {
+    if (!editItem) return;
+    if (
+      newCategory === "timeline" &&
+      editItem.timelineEntries.length === 0 &&
+      (editItem.decryptedContent.trim() || editItem.attachments.length > 0)
+    ) {
+      const createdDate = new Date(editItem.created_at);
+      const y = createdDate.getFullYear();
+      const m = String(createdDate.getMonth() + 1).padStart(2, "0");
+      const d = String(createdDate.getDate()).padStart(2, "0");
+      setEditItem({
+        ...editItem,
+        category: newCategory,
+        timelineEntries: [
+          {
+            id: `tl_seed_${Date.now()}`,
+            date: `${y}-${m}-${d}`,
+            text: editItem.decryptedContent.trim(),
+            attachments: editItem.attachments,
+            createdAt: editItem.created_at,
+          },
+        ],
+      });
+      return;
+    }
+    setEditItem({ ...editItem, category: newCategory });
   }
 
   async function confirmDelete() {
@@ -494,6 +545,16 @@ export default function VaultDashboard() {
     await loadItems(true);
     setIsRestoring(false);
   }
+
+  const galleryImages: VaultAttachment[] = viewItem
+    ? (viewItem.category === "timeline"
+        ? sortTimelineEntries(viewItem.timelineEntries, "asc").flatMap((e) => e.attachments)
+        : viewItem.attachments
+      ).filter((att) => att.type.startsWith("image/"))
+    : [];
+  const currentPreviewIndex = previewMedia
+    ? galleryImages.findIndex((a) => a.id === previewMedia.id)
+    : -1;
 
   return (
     <div className="min-h-screen bg-[#E4DDD3] p-4 sm:p-8">
@@ -716,24 +777,19 @@ export default function VaultDashboard() {
       {/* Create Modal */}
       {showCreateModal && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-lg shadow-2xl max-h-[92vh] overflow-y-auto">
+          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${createCategory === "timeline" ? "max-w-xl" : "max-w-lg"} shadow-2xl max-h-[92vh] overflow-y-auto`}>
             <h2 className="text-2xl font-bold text-[#17211F] mb-4">Create New Locker</h2>
             
             {/* Category Selector */}
             <div className="mb-4">
               <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { id: "note", label: "Note", icon: "📝" },
-                  { id: "receipt", label: "Receipt", icon: "🧾" },
-                  { id: "media", label: "Media", icon: "🖼️" },
-                  { id: "document", label: "Document", icon: "📄" },
-                ].map((cat) => (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {VAULT_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => setCreateCategory(cat.id as any)}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    onClick={() => setCreateCategory(cat.id)}
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       createCategory === cat.id
                         ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
                         : "bg-gray-100 text-gray-600 hover:bg-gray-200"
@@ -758,93 +814,113 @@ export default function VaultDashboard() {
                 <input
                   required
                   name="title"
-                  placeholder={createCategory === "receipt" ? "e.g. Apple Store Receipt, Grocery" : createCategory === "media" ? "e.g. ID Card Photo, Vacation Scan" : "Title of your locker"}
+                  placeholder={
+                    createCategory === "timeline"
+                      ? "e.g. Home Renovation, Medical Log, Trip Journal"
+                      : createCategory === "receipt"
+                      ? "e.g. Apple Store Receipt, Grocery"
+                      : createCategory === "media"
+                      ? "e.g. ID Card Photo, Vacation Scan"
+                      : "Title of your locker"
+                  }
                   autoComplete="off"
                   className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
                 />
               </div>
 
-              {/* Attachments Upload Zone */}
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-1.5">
-                  {createCategory === "receipt" ? "Receipt Images / PDFs" : createCategory === "media" ? "Photos & Images" : "Attachments (Optional)"}
-                </label>
-                <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-2xl p-4 text-center bg-gray-50/60 hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer group">
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*,application/pdf"
-                    onChange={(e) => handleFileUpload(e.target.files, false)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <div className="flex flex-col items-center justify-center gap-1.5 py-1 pointer-events-none">
-                    <div className="w-10 h-10 rounded-full bg-[#00A19B]/10 text-[#00A19B] flex items-center justify-center group-hover:scale-110 transition-transform">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
-                        <path d="M7.646 1.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 2.707V11.5a.5.5 0 0 1-1 0V2.707L5.354 4.854a.5.5 0 1 1-.708-.708l3-3z"/>
-                      </svg>
-                    </div>
-                    <p className="text-xs font-semibold text-gray-700">
-                      {isUploadingMedia ? "Processing file..." : "Click or drag receipts, images, or PDFs"}
-                    </p>
-                    <p className="text-[11px] text-gray-400">Stored with client-side AES encryption</p>
-                  </div>
-                </div>
-
-                {/* Attached Previews */}
-                {createAttachments.length > 0 && (
-                  <div className="mt-3 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
-                    {createAttachments.map((att) => (
-                      <div
-                        key={att.id}
-                        className="relative flex items-center gap-2 p-2 bg-gray-50 border border-gray-200 rounded-xl"
-                      >
-                        {att.type.startsWith("image/") ? (
-                          <img
-                            src={att.dataUrl}
-                            alt={att.name}
-                            className="w-10 h-10 object-cover rounded-lg shrink-0 border border-gray-200"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
-                            PDF
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
-                          <p className="text-[10px] text-gray-400 font-medium">
-                            {Math.round(att.size / 1024)} KB
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setCreateAttachments((prev) => prev.filter((a) => a.id !== att.id))
-                          }
-                          className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors"
-                          title="Remove file"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                            <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/>
-                          </svg>
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">
-                  {createCategory === "receipt" ? "Receipt Notes / Details" : "Content / Notes"}
-                </label>
-                <textarea
-                  name="content"
-                  rows={3}
-                  placeholder={createCategory === "receipt" ? "Total amount, purchase date, store name, or warranty notes..." : "Enter details or secret notes..."}
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+              {createCategory === "timeline" ? (
+                <TimelineBuilder
+                  entries={createTimelineEntries}
+                  onChange={setCreateTimelineEntries}
+                  draft={createTimelineDraft}
+                  onDraftChange={setCreateTimelineDraft}
+                  onUploadingChange={setIsUploadingMedia}
                 />
-              </div>
+              ) : (
+                <>
+                  {/* Attachments Upload Zone */}
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-1.5">
+                      {createCategory === "receipt" ? "Receipt Images / PDFs" : createCategory === "media" ? "Photos & Images" : "Attachments (Optional)"}
+                    </label>
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-2xl p-4 text-center bg-gray-50/60 hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer group">
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*,application/pdf"
+                        onChange={(e) => handleFileUpload(e.target.files, false)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      <div className="flex flex-col items-center justify-center gap-1.5 py-1 pointer-events-none">
+                        <div className="w-10 h-10 rounded-full bg-[#00A19B]/10 text-[#00A19B] flex items-center justify-center group-hover:scale-110 transition-transform">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
+                            <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                            <path d="M7.646 1.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 2.707V11.5a.5.5 0 0 1-1 0V2.707L5.354 4.854a.5.5 0 1 1-.708-.708l3-3z"/>
+                          </svg>
+                        </div>
+                        <p className="text-xs font-semibold text-gray-700">
+                          {isUploadingMedia ? "Processing file..." : "Click or drag receipts, images, or PDFs"}
+                        </p>
+                        <p className="text-[11px] text-gray-400">Stored with client-side AES encryption</p>
+                      </div>
+                    </div>
+
+                    {/* Attached Previews */}
+                    {createAttachments.length > 0 && (
+                      <div className="mt-3 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                        {createAttachments.map((att) => (
+                          <div
+                            key={att.id}
+                            className="relative flex items-center gap-2 p-2 bg-gray-50 border border-gray-200 rounded-xl"
+                          >
+                            {att.type.startsWith("image/") ? (
+                              <img
+                                src={att.dataUrl}
+                                alt={att.name}
+                                className="w-10 h-10 object-cover rounded-lg shrink-0 border border-gray-200"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
+                                PDF
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
+                              <p className="text-[10px] text-gray-400 font-medium">
+                                {Math.round(att.size / 1024)} KB
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCreateAttachments((prev) => prev.filter((a) => a.id !== att.id))
+                              }
+                              className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors"
+                              title="Remove file"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                                <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/>
+                              </svg>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">
+                      {createCategory === "receipt" ? "Receipt Notes / Details" : "Content / Notes"}
+                    </label>
+                    <textarea
+                      name="content"
+                      rows={3}
+                      placeholder={createCategory === "receipt" ? "Total amount, purchase date, store name, or warranty notes..." : "Enter details or secret notes..."}
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+                    />
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Password (Optional)</label>
@@ -885,6 +961,9 @@ export default function VaultDashboard() {
                   onClick={() => {
                     setShowCreateModal(false);
                     setCreateAttachments([]);
+                    setCreateTimelineEntries([]);
+                    setCreateTimelineDraft(createEmptyTimelineDraft());
+                    setCreateCategory("note");
                   }}
                   className="flex-1 py-3 font-bold text-[#17211F]/60 hover:bg-gray-100 rounded-xl transition cursor-pointer"
                 >
@@ -906,14 +985,22 @@ export default function VaultDashboard() {
       {/* View Item Modal */}
       {viewItem && (
         <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-xl max-h-[90vh] shadow-2xl relative flex flex-col">
+          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${viewItem.category === "timeline" ? "max-w-2xl" : "max-w-xl"} max-h-[90vh] shadow-2xl relative flex flex-col`}>
             <div className="flex items-start justify-between gap-4 mb-4 pr-8">
               <div>
                 <div className="flex items-center gap-2 mb-1.5">
                   <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
-                    {viewItem.category === "receipt" ? "🧾 Receipt" : viewItem.category === "media" ? "🖼️ Media" : viewItem.category === "document" ? "📄 Document" : "📝 Note"}
+                    {viewItem.category === "timeline"
+                      ? "⏳ Timeline"
+                      : viewItem.category === "receipt"
+                      ? "🧾 Receipt"
+                      : viewItem.category === "media"
+                      ? "🖼️ Media"
+                      : viewItem.category === "document"
+                      ? "📄 Document"
+                      : "📝 Note"}
                   </span>
-                  {viewItem.attachments.length > 0 && (
+                  {viewItem.category !== "timeline" && viewItem.attachments.length > 0 && (
                     <span className="text-xs text-gray-400 font-medium">
                       {viewItem.attachments.length} attachment{viewItem.attachments.length !== 1 ? "s" : ""}
                     </span>
@@ -932,73 +1019,83 @@ export default function VaultDashboard() {
             </div>
 
             <div className="flex-1 overflow-y-auto space-y-4 pr-1">
-              {viewItem.content && (
-                <div className="bg-gray-50 rounded-2xl p-4 text-sm text-gray-800 whitespace-pre-wrap border border-gray-200">
-                  {viewItem.content}
-                </div>
-              )}
+              {viewItem.category === "timeline" ? (
+                <TimelineViewer
+                  entries={viewItem.timelineEntries}
+                  onPreviewMedia={setPreviewMedia}
+                  onQuickAppend={handleQuickAppendTimeline}
+                />
+              ) : (
+                <>
+                  {viewItem.content && (
+                    <div className="bg-gray-50 rounded-2xl p-4 text-sm text-gray-800 whitespace-pre-wrap border border-gray-200">
+                      {viewItem.content}
+                    </div>
+                  )}
 
-              {/* Attachments Section */}
-              {viewItem.attachments.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
-                    Attached Media & Receipts
-                  </h4>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {viewItem.attachments.map((att) => (
-                      <div
-                        key={att.id}
-                        className="bg-gray-50 rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
-                      >
-                        {att.type.startsWith("image/") ? (
+                  {/* Attachments Section */}
+                  {viewItem.attachments.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-2">
+                        Attached Media & Receipts
+                      </h4>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {viewItem.attachments.map((att) => (
                           <div
-                            onClick={() => setPreviewMedia(att)}
-                            className="relative h-36 w-full rounded-xl overflow-hidden bg-gray-200 cursor-pointer group mb-2"
+                            key={att.id}
+                            className="bg-gray-50 rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
                           >
-                            <img
-                              src={att.dataUrl}
-                              alt={att.name}
-                              className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                            />
-                            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1">
-                              <span>🔍 View Full</span>
+                            {att.type.startsWith("image/") ? (
+                              <div
+                                onClick={() => setPreviewMedia(att)}
+                                className="relative h-36 w-full rounded-xl overflow-hidden bg-gray-200 cursor-pointer group mb-2"
+                              >
+                                <img
+                                  src={att.dataUrl}
+                                  alt={att.name}
+                                  className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                                />
+                                <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold gap-1">
+                                  <span>🔍 View Full</span>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="h-28 w-full rounded-xl bg-red-50 text-red-600 flex flex-col items-center justify-center gap-1.5 mb-2">
+                                <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="currentColor" viewBox="0 0 16 16">
+                                  <path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.5 1.5 13 5h-3.5V1.5zM4.5 9h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1zm0 2h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1z"/>
+                                </svg>
+                                <span className="text-xs font-bold uppercase tracking-wider">PDF Document</span>
+                              </div>
+                            )}
+
+                            <div className="flex items-center justify-between gap-2 mt-1">
+                              <div className="truncate">
+                                <p className="text-xs font-bold text-gray-800 truncate" title={att.name}>
+                                  {att.name}
+                                </p>
+                                <p className="text-[10px] text-gray-400 font-medium">
+                                  {Math.round(att.size / 1024)} KB
+                                </p>
+                              </div>
+
+                              <a
+                                href={att.dataUrl}
+                                download={att.name}
+                                className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold flex items-center gap-1 shadow-sm transition-colors shrink-0"
+                              >
+                                <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
+                                  <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                                  <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
+                                </svg>
+                                Save
+                              </a>
                             </div>
                           </div>
-                        ) : (
-                          <div className="h-28 w-full rounded-xl bg-red-50 text-red-600 flex flex-col items-center justify-center gap-1.5 mb-2">
-                            <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" fill="currentColor" viewBox="0 0 16 16">
-                              <path d="M14 14V4.5L9.5 0H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2zM9.5 1.5 13 5h-3.5V1.5zM4.5 9h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1zm0 2h7a.5.5 0 0 1 0 1h-7a.5.5 0 0 1 0-1z"/>
-                            </svg>
-                            <span className="text-xs font-bold uppercase tracking-wider">PDF Document</span>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between gap-2 mt-1">
-                          <div className="truncate">
-                            <p className="text-xs font-bold text-gray-800 truncate" title={att.name}>
-                              {att.name}
-                            </p>
-                            <p className="text-[10px] text-gray-400 font-medium">
-                              {Math.round(att.size / 1024)} KB
-                            </p>
-                          </div>
-
-                          <a
-                            href={att.dataUrl}
-                            download={att.name}
-                            className="px-2.5 py-1 rounded-lg bg-white border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold flex items-center gap-1 shadow-sm transition-colors shrink-0"
-                          >
-                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
-                              <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
-                              <path d="M7.646 11.854a.5.5 0 0 0 .708 0l3-3a.5.5 0 0 0-.708-.708L8.5 10.293V1.5a.5.5 0 0 0-1 0v8.793L5.354 8.146a.5.5 0 1 0-.708.708l3 3z"/>
-                            </svg>
-                            Save
-                          </a>
-                        </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>
@@ -1067,24 +1164,19 @@ export default function VaultDashboard() {
       {/* Edit Locker Modal */}
       {editItem && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl p-6 sm:p-8 w-full max-w-lg shadow-2xl relative max-h-[92vh] overflow-y-auto">
+          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${editItem.category === "timeline" ? "max-w-xl" : "max-w-lg"} shadow-2xl relative max-h-[92vh] overflow-y-auto`}>
             <h2 className="text-2xl font-bold text-[#17211F] mb-4">Edit Locker</h2>
 
             {/* Category Selector */}
             <div className="mb-4">
               <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {[
-                  { id: "note", label: "Note", icon: "📝" },
-                  { id: "receipt", label: "Receipt", icon: "🧾" },
-                  { id: "media", label: "Media", icon: "🖼️" },
-                  { id: "document", label: "Document", icon: "📄" },
-                ].map((cat) => (
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {VAULT_CATEGORIES.map((cat) => (
                   <button
                     key={cat.id}
                     type="button"
-                    onClick={() => setEditItem({ ...editItem, category: cat.id as any })}
-                    className={`py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+                    onClick={() => handleEditCategoryChange(cat.id)}
+                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
                       editItem.category === cat.id
                         ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
                         : "bg-gray-100 text-gray-600 hover:bg-gray-200"
@@ -1109,83 +1201,95 @@ export default function VaultDashboard() {
                 <input required defaultValue={editItem.title} name="title" autoComplete="off" className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50" />
               </div>
 
-              {/* Attachments Section */}
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-1.5">
-                  Attachments & Receipts
-                </label>
-                <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-2xl p-4 text-center bg-gray-50/60 hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer group">
-                  <input
-                    type="file"
-                    multiple
-                    accept="image/*,application/pdf"
-                    onChange={(e) => handleFileUpload(e.target.files, true)}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                  />
-                  <div className="flex flex-col items-center justify-center gap-1.5 py-1 pointer-events-none">
-                    <div className="w-10 h-10 rounded-full bg-[#00A19B]/10 text-[#00A19B] flex items-center justify-center group-hover:scale-110 transition-transform">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
-                        <path d="M7.646 1.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 2.707V11.5a.5.5 0 0 1-1 0V2.707L5.354 4.854a.5.5 0 1 1-.708-.708l3-3z"/>
-                      </svg>
-                    </div>
-                    <p className="text-xs font-semibold text-gray-700">
-                      {isUploadingMedia ? "Processing file..." : "Click or drag to add more attachments"}
-                    </p>
-                    <p className="text-[11px] text-gray-400">JPG, PNG, WebP, PDF</p>
-                  </div>
-                </div>
-
-                {/* Existing attachments */}
-                {editItem.attachments.length > 0 && (
-                  <div className="mt-3 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
-                    {editItem.attachments.map((att) => (
-                      <div
-                        key={att.id}
-                        className="relative flex items-center gap-2 p-2 bg-gray-50 border border-gray-200 rounded-xl"
-                      >
-                        {att.type.startsWith("image/") ? (
-                          <img
-                            src={att.dataUrl}
-                            alt={att.name}
-                            className="w-10 h-10 object-cover rounded-lg shrink-0 border border-gray-200"
-                          />
-                        ) : (
-                          <div className="w-10 h-10 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
-                            PDF
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
-                          <p className="text-[10px] text-gray-400 font-medium">
-                            {Math.round(att.size / 1024)} KB
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEditItem({
-                              ...editItem,
-                              attachments: editItem.attachments.filter((a) => a.id !== att.id),
-                            })
-                          }
-                          className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors"
-                          title="Remove file"
-                        >
-                          <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                            <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/>
+              {editItem.category === "timeline" ? (
+                <TimelineBuilder
+                  entries={editItem.timelineEntries}
+                  onChange={(entries) => setEditItem({ ...editItem, timelineEntries: entries })}
+                  draft={editTimelineDraft}
+                  onDraftChange={setEditTimelineDraft}
+                  onUploadingChange={setIsUploadingMedia}
+                />
+              ) : (
+                <>
+                  {/* Attachments Section */}
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-1.5">
+                      Attachments & Receipts
+                    </label>
+                    <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-2xl p-4 text-center bg-gray-50/60 hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer group">
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/*,application/pdf"
+                        onChange={(e) => handleFileUpload(e.target.files, true)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                      />
+                      <div className="flex flex-col items-center justify-center gap-1.5 py-1 pointer-events-none">
+                        <div className="w-10 h-10 rounded-full bg-[#00A19B]/10 text-[#00A19B] flex items-center justify-center group-hover:scale-110 transition-transform">
+                          <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
+                            <path d="M.5 9.9a.5.5 0 0 1 .5.5v2.5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-2.5a.5.5 0 0 1 1 0v2.5a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2v-2.5a.5.5 0 0 1 .5-.5z"/>
+                            <path d="M7.646 1.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 2.707V11.5a.5.5 0 0 1-1 0V2.707L5.354 4.854a.5.5 0 1 1-.708-.708l3-3z"/>
                           </svg>
-                        </button>
+                        </div>
+                        <p className="text-xs font-semibold text-gray-700">
+                          {isUploadingMedia ? "Processing file..." : "Click or drag to add more attachments"}
+                        </p>
+                        <p className="text-[11px] text-gray-400">JPG, PNG, WebP, PDF</p>
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                    </div>
 
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Content / Notes</label>
-                <textarea defaultValue={editItem.decryptedContent} name="content" rows={3} className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50" />
-              </div>
+                    {/* Existing attachments */}
+                    {editItem.attachments.length > 0 && (
+                      <div className="mt-3 grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                        {editItem.attachments.map((att) => (
+                          <div
+                            key={att.id}
+                            className="relative flex items-center gap-2 p-2 bg-gray-50 border border-gray-200 rounded-xl"
+                          >
+                            {att.type.startsWith("image/") ? (
+                              <img
+                                src={att.dataUrl}
+                                alt={att.name}
+                                className="w-10 h-10 object-cover rounded-lg shrink-0 border border-gray-200"
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
+                                PDF
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
+                              <p className="text-[10px] text-gray-400 font-medium">
+                                {Math.round(att.size / 1024)} KB
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setEditItem({
+                                  ...editItem,
+                                  attachments: editItem.attachments.filter((a) => a.id !== att.id),
+                                })
+                              }
+                              className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors"
+                              title="Remove file"
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                                <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z"/>
+                              </svg>
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Content / Notes</label>
+                    <textarea defaultValue={editItem.decryptedContent} name="content" rows={3} className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50" />
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Password</label>
@@ -1311,14 +1415,52 @@ export default function VaultDashboard() {
 
           <div
             onClick={(e) => e.stopPropagation()}
-            className="max-w-4xl max-h-[85vh] flex items-center justify-center p-2 cursor-default"
+            className="max-w-4xl max-h-[85vh] flex items-center justify-center p-2 cursor-default relative"
           >
+            {galleryImages.length > 1 && currentPreviewIndex !== -1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevIdx =
+                      (currentPreviewIndex - 1 + galleryImages.length) %
+                      galleryImages.length;
+                    setPreviewMedia(galleryImages[prevIdx]);
+                  }}
+                  className="absolute left-3 sm:-left-12 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/20 hover:bg-white/35 text-white flex items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
+                  aria-label="Previous image"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
+                    <path fillRule="evenodd" d="M11.354 1.646a.5.5 0 0 1 0 .708L5.707 8l5.647 5.646a.5.5 0 0 1-.708.708l-6-6a.5.5 0 0 1 0-.708l6-6a.5.5 0 0 1 .708 0z" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextIdx =
+                      (currentPreviewIndex + 1) % galleryImages.length;
+                    setPreviewMedia(galleryImages[nextIdx]);
+                  }}
+                  className="absolute right-3 sm:-right-12 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-white/20 hover:bg-white/35 text-white flex items-center justify-center backdrop-blur-sm transition-colors cursor-pointer"
+                  aria-label="Next image"
+                >
+                  <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="currentColor" viewBox="0 0 16 16">
+                    <path fillRule="evenodd" d="M4.646 1.646a.5.5 0 0 1 .708 0l6 6a.5.5 0 0 1 0 .708l-6 6a.5.5 0 0 1-.708-.708L10.293 8 4.646 2.354a.5.5 0 0 1 0-.708z" />
+                  </svg>
+                </button>
+              </>
+            )}
             <img
               src={previewMedia.dataUrl}
               alt={previewMedia.name}
               className="max-w-full max-h-[80vh] object-contain rounded-2xl shadow-2xl"
             />
           </div>
+          {galleryImages.length > 1 && currentPreviewIndex !== -1 && (
+            <div className="mt-3 text-xs font-bold text-white/70">
+              {currentPreviewIndex + 1} / {galleryImages.length} — {previewMedia.name}
+            </div>
+          )}
         </div>
       )}
     </div>
