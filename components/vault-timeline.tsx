@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   VaultAttachment,
   TimelineEntry,
@@ -89,6 +89,23 @@ export function TimelineEntryComposer({
 }: TimelineEntryComposerProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [dateError, setDateError] = useState<string | null>(null);
+  const datePickerRef = useRef<HTMLInputElement>(null);
+
+  function openDatePicker() {
+    const el = datePickerRef.current;
+    if (!el) return;
+    try {
+      if (typeof el.showPicker === "function") {
+        el.showPicker();
+      } else {
+        el.focus();
+        el.click();
+      }
+    } catch {
+      el.focus();
+      el.click();
+    }
+  }
 
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -156,29 +173,34 @@ export function TimelineEntryComposer({
               }}
               className="w-full bg-white border border-gray-200 rounded-xl pl-3 pr-9 py-2 text-xs font-semibold text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
             />
-            <label
+            <button
+              type="button"
+              onClick={openDatePicker}
               className="absolute right-2 p-1 text-gray-400 hover:text-[#00A19B] cursor-pointer"
               title="Pick date from calendar"
+              aria-label="Pick date from calendar"
             >
               <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
                 <path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5zM1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4H1z" />
               </svg>
-              <input
-                type="date"
-                value={isValidDisplayDate(draft.date) ? toIsoDateKey(draft.date) : ""}
-                onChange={(e) => {
-                  if (e.target.value) {
-                    setDateError(null);
-                    onDraftChange({
-                      ...draft,
-                      date: formatTimelineDate(e.target.value),
-                    });
-                  }
-                }}
-                className="sr-only"
-                tabIndex={-1}
-              />
-            </label>
+            </button>
+            <input
+              ref={datePickerRef}
+              type="date"
+              value={isValidDisplayDate(draft.date) ? toIsoDateKey(draft.date) : ""}
+              onChange={(e) => {
+                if (e.target.value) {
+                  setDateError(null);
+                  onDraftChange({
+                    ...draft,
+                    date: formatTimelineDate(e.target.value),
+                  });
+                }
+              }}
+              aria-hidden="true"
+              tabIndex={-1}
+              className="absolute right-1 top-1 w-7 h-7 opacity-0 pointer-events-none"
+            />
           </div>
           {dateError && (
             <p className="text-[11px] font-bold text-red-500 mt-1 ml-1">{dateError}</p>
