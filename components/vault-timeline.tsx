@@ -231,7 +231,7 @@ export function TimelineEntryComposer({
 
       <div>
         <textarea
-          rows={4}
+          rows={3}
           value={draft.text}
           onChange={(e) => onDraftChange({ ...draft, text: e.target.value })}
           placeholder="Write what happened at this milestone..."
@@ -292,170 +292,246 @@ export function TimelineEntryComposer({
   );
 }
 
-interface TimelineBuilderProps {
+interface TimelineTrackProps {
   entries: TimelineEntry[];
-  onChange: (entries: TimelineEntry[]) => void;
-  draft: TimelineDraft;
-  onDraftChange: (draft: TimelineDraft) => void;
-  onUploadingChange?: (uploading: boolean) => void;
+  onPreviewMedia?: (att: VaultAttachment) => void;
+  onEditEntry?: (entry: TimelineEntry) => void;
+  onDeleteEntry?: (id: string) => void;
+  editingEntryId?: string | null;
+  singleColumnImages?: boolean;
 }
 
-export function TimelineBuilder({
+export function TimelineTrack({
   entries,
-  onChange,
-  draft,
-  onDraftChange,
-  onUploadingChange,
-}: TimelineBuilderProps) {
-  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
-  const sortedEntries = sortTimelineEntries(entries, "asc");
-
-  function handleCommitDraft() {
-    if (!hasTimelineDraftContent(draft)) return;
-
-    if (editingEntryId) {
-      const existing = entries.find((e) => e.id === editingEntryId);
-      const updated = buildTimelineEntryFromDraft(
-        draft,
-        editingEntryId,
-        existing?.createdAt
-      );
-      onChange(entries.map((e) => (e.id === editingEntryId ? updated : e)));
-      setEditingEntryId(null);
-    } else {
-      const next = buildTimelineEntryFromDraft(draft);
-      onChange([...entries, next]);
-    }
-    onDraftChange(createEmptyTimelineDraft());
-  }
-
-  function handleStartEdit(entry: TimelineEntry) {
-    setEditingEntryId(entry.id);
-    onDraftChange({
-      date: formatTimelineDate(entry.date),
-      time: entry.time || "",
-      title: entry.title || "",
-      text: entry.text,
-      attachments: entry.attachments,
-    });
-  }
-
-  function handleCancelEdit() {
-    setEditingEntryId(null);
-    onDraftChange(createEmptyTimelineDraft());
-  }
-
-  function handleRemoveEntry(id: string) {
-    if (editingEntryId === id) {
-      handleCancelEdit();
-    }
-    onChange(entries.filter((e) => e.id !== id));
-  }
-
+  onPreviewMedia,
+  onEditEntry,
+  onDeleteEntry,
+  editingEntryId = null,
+  singleColumnImages = false,
+}: TimelineTrackProps) {
   return (
-    <div className="space-y-3">
-      <TimelineEntryComposer
-        draft={draft}
-        onDraftChange={onDraftChange}
-        onCommitEntry={handleCommitDraft}
-        onCancel={editingEntryId ? handleCancelEdit : undefined}
-        cancelLabel="Cancel Edit"
-        isEditingEntry={Boolean(editingEntryId)}
-        onUploadingChange={onUploadingChange}
-      />
+    <div className="relative pl-7 border-l-2 border-[#00A19B]/25 space-y-6 ml-3 py-2 max-w-4xl">
+      {entries.map((entry) => {
+        const imageAttachments = entry.attachments.filter((a) =>
+          a.type.startsWith("image/")
+        );
+        const otherAttachments = entry.attachments.filter(
+          (a) => !a.type.startsWith("image/")
+        );
+        const isEditing = editingEntryId === entry.id;
 
-      {sortedEntries.length > 0 && (
-        <div className="space-y-2">
-          <div className="flex items-center justify-between px-1">
-            <span className="text-xs font-bold uppercase text-[#17211F]/60">
-              Timeline Preview ({sortedEntries.length}{" "}
-              {sortedEntries.length === 1 ? "entry" : "entries"})
-            </span>
-          </div>
+        return (
+          <div key={entry.id} className="relative">
+            {/* Node Dot */}
+            <span className="absolute -left-[35px] top-2 w-4 h-4 rounded-full bg-[#00A19B] ring-4 ring-white shadow-sm" />
 
-          <div className="max-h-52 overflow-y-auto pr-1 pl-3 border-l-2 border-[#00A19B]/30 space-y-2.5 ml-1.5">
-            {sortedEntries.map((entry) => (
-              <div
-                key={entry.id}
-                className={`relative bg-gray-50 border rounded-xl p-2.5 transition-colors ${
-                  editingEntryId === entry.id
-                    ? "border-[#00A19B] ring-1 ring-[#00A19B]/30"
-                    : "border-gray-200"
-                }`}
-              >
-                <span className="absolute -left-[19px] top-3.5 w-2.5 h-2.5 rounded-full bg-[#00A19B] ring-2 ring-white" />
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[11px] font-bold text-[#00A19B]">
-                        {formatTimelineDate(entry.date)}
-                      </span>
-                      {entry.time && (
-                        <span className="text-[10px] font-semibold text-gray-400">
-                          • {entry.time}
-                        </span>
-                      )}
-                      {entry.title && (
-                        <span className="text-xs font-bold text-[#17211F] truncate">
-                          — {entry.title}
-                        </span>
-                      )}
-                    </div>
-                    {entry.text && (
-                      <p className="text-xs text-gray-600 line-clamp-2 mt-1">
-                        {entry.text}
-                      </p>
+            <div
+              className={`bg-gray-50/90 border rounded-2xl p-5 space-y-3.5 transition-colors ${
+                isEditing
+                  ? "border-[#00A19B] ring-2 ring-[#00A19B]/25"
+                  : "border-gray-200/80 hover:border-[#00A19B]/35"
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
+                    {formatTimelineDate(entry.date)}
+                  </span>
+                  {entry.time && (
+                    <span className="text-xs font-semibold text-gray-400">
+                      {entry.time}
+                    </span>
+                  )}
+                </div>
+
+                {(onEditEntry || onDeleteEntry) && (
+                  <div className="flex items-center gap-1.5">
+                    {onEditEntry && (
+                      <button
+                        type="button"
+                        onClick={() => onEditEntry(entry)}
+                        className="p-1.5 text-gray-400 hover:text-[#00A19B] bg-white border border-gray-200 rounded-lg transition-colors cursor-pointer"
+                        title="Edit milestone"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
+                          <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z" />
+                        </svg>
+                      </button>
                     )}
-                    {entry.attachments.length > 0 && (
-                      <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                        {entry.attachments.map((att) =>
-                          att.type.startsWith("image/") ? (
-                            <img
-                              key={att.id}
-                              src={att.dataUrl}
-                              alt={att.name}
-                              className="w-7 h-7 rounded-md object-cover border border-gray-200"
-                            />
-                          ) : (
-                            <span
-                              key={att.id}
-                              className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-red-100 text-red-600"
-                            >
-                              PDF
+                    {onDeleteEntry && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteEntry(entry.id)}
+                        className="p-1.5 text-gray-400 hover:text-red-500 bg-white border border-gray-200 rounded-lg transition-colors cursor-pointer"
+                        title="Remove milestone"
+                      >
+                        <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
+                          <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
+                        </svg>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {entry.title && (
+                <h4 className="text-lg font-bold text-[#17211F]">
+                  {entry.title}
+                </h4>
+              )}
+
+              {entry.text && (
+                <p className="text-sm sm:text-base text-gray-700 whitespace-pre-wrap leading-relaxed">
+                  {entry.text}
+                </p>
+              )}
+
+              {/* Large Image Display */}
+              {imageAttachments.length > 0 && (
+                <div
+                  className={`grid gap-4 pt-1 ${
+                    imageAttachments.length === 1 || singleColumnImages
+                      ? "grid-cols-1"
+                      : "grid-cols-1 md:grid-cols-2"
+                  }`}
+                >
+                  {imageAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="bg-white rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
+                    >
+                      <div
+                        onClick={() => onPreviewMedia?.(att)}
+                        className={`relative w-full rounded-xl overflow-hidden bg-gray-100 mb-2.5 flex items-center justify-center ${
+                          onPreviewMedia ? "cursor-pointer group" : ""
+                        }`}
+                      >
+                        <img
+                          src={att.dataUrl}
+                          alt={att.name}
+                          className={`w-full object-contain transition-transform duration-200 ${
+                            onPreviewMedia ? "group-hover:scale-[1.02]" : ""
+                          } ${
+                            imageAttachments.length === 1
+                              ? "max-h-[480px] min-h-[240px]"
+                              : "h-72 sm:h-80"
+                          }`}
+                        />
+                        {onPreviewMedia && (
+                          <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                            <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-bold">
+                              View Full Size
                             </span>
-                          )
+                          </div>
                         )}
                       </div>
-                    )}
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleStartEdit(entry)}
-                      className="p-1 text-gray-400 hover:text-[#00A19B] rounded transition-colors cursor-pointer"
-                      title="Edit entry"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveEntry(entry.id)}
-                      className="p-1 text-gray-400 hover:text-red-500 rounded transition-colors cursor-pointer"
-                      title="Remove entry"
-                    >
-                      <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
-                      </svg>
-                    </button>
-                  </div>
+
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="truncate">
+                          <p
+                            className="text-xs font-bold text-gray-800 truncate"
+                            title={att.name}
+                          >
+                            {att.name}
+                          </p>
+                          <p className="text-[10px] text-gray-400 font-medium">
+                            {Math.round(att.size / 1024)} KB
+                          </p>
+                        </div>
+
+                        <a
+                          href={att.dataUrl}
+                          download={att.name}
+                          className="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                        >
+                          Save
+                        </a>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-              </div>
-            ))}
+              )}
+
+              {/* Non-Image (PDF) Attachments */}
+              {otherAttachments.length > 0 && (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  {otherAttachments.map((att) => (
+                    <div
+                      key={att.id}
+                      className="bg-white rounded-xl p-3 border border-gray-200 flex items-center justify-between gap-3 hover:border-[#00A19B]/40 transition-all"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-11 h-11 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
+                          PDF
+                        </div>
+                        <div className="min-w-0">
+                          <p
+                            className="text-xs font-bold text-gray-800 truncate"
+                            title={att.name}
+                          >
+                            {att.name}
+                          </p>
+                          <p className="text-[10px] text-gray-400 font-medium">
+                            {Math.round(att.size / 1024)} KB
+                          </p>
+                        </div>
+                      </div>
+
+                      <a
+                        href={att.dataUrl}
+                        download={att.name}
+                        className="px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                      >
+                        Save
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })}
+    </div>
+  );
+}
+
+interface TimelineEntriesPanelProps {
+  entries: TimelineEntry[];
+  onPreviewMedia?: (att: VaultAttachment) => void;
+  onEditEntry: (entry: TimelineEntry) => void;
+  onDeleteEntry: (id: string) => void;
+  editingEntryId?: string | null;
+}
+
+export function TimelineEntriesPanel({
+  entries,
+  onPreviewMedia,
+  onEditEntry,
+  onDeleteEntry,
+  editingEntryId = null,
+}: TimelineEntriesPanelProps) {
+  const sortedEntries = sortTimelineEntries(entries, "asc");
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0 gap-3">
+      <div className="flex items-center justify-between pb-2.5 border-b border-gray-100 shrink-0">
+        <span className="text-xs font-bold uppercase tracking-wider text-[#17211F]/60">
+          Timeline ({sortedEntries.length}{" "}
+          {sortedEntries.length === 1 ? "entry" : "entries"})
+        </span>
+      </div>
+
+      <div className="flex-1 min-h-0 overflow-y-auto pr-2">
+        <TimelineTrack
+          entries={sortedEntries}
+          onPreviewMedia={onPreviewMedia}
+          onEditEntry={onEditEntry}
+          onDeleteEntry={onDeleteEntry}
+          editingEntryId={editingEntryId}
+          singleColumnImages
+        />
+      </div>
     </div>
   );
 }
@@ -579,147 +655,11 @@ export function TimelineViewer({
                 : "No milestones match your filter."}
             </div>
           ) : (
-            <div className="relative pl-7 border-l-2 border-[#00A19B]/25 space-y-6 ml-3 py-2 max-w-4xl">
-              {sortedEntries.map((entry) => {
-                const imageAttachments = entry.attachments.filter((a) =>
-                  a.type.startsWith("image/")
-                );
-                const otherAttachments = entry.attachments.filter(
-                  (a) => !a.type.startsWith("image/")
-                );
-
-                return (
-                  <div key={entry.id} className="relative">
-                    {/* Node Dot */}
-                    <span className="absolute -left-[35px] top-2 w-4 h-4 rounded-full bg-[#00A19B] ring-4 ring-white shadow-sm" />
-
-                    <div className="bg-gray-50/90 border border-gray-200/80 rounded-2xl p-5 space-y-3.5 hover:border-[#00A19B]/35 transition-colors">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
-                            {formatTimelineDate(entry.date)}
-                          </span>
-                          {entry.time && (
-                            <span className="text-xs font-semibold text-gray-400">
-                              {entry.time}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {entry.title && (
-                        <h4 className="text-lg font-bold text-[#17211F]">
-                          {entry.title}
-                        </h4>
-                      )}
-
-                      {entry.text && (
-                        <p className="text-sm sm:text-base text-gray-700 whitespace-pre-wrap leading-relaxed">
-                          {entry.text}
-                        </p>
-                      )}
-
-                      {/* Large Image Display */}
-                      {imageAttachments.length > 0 && (
-                        <div
-                          className={`grid gap-4 pt-1 ${
-                            imageAttachments.length === 1 || showAddForm
-                              ? "grid-cols-1"
-                              : "grid-cols-1 md:grid-cols-2"
-                          }`}
-                        >
-                          {imageAttachments.map((att) => (
-                            <div
-                              key={att.id}
-                              className="bg-white rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
-                            >
-                              <div
-                                onClick={() => onPreviewMedia(att)}
-                                className="relative w-full rounded-xl overflow-hidden bg-gray-100 cursor-pointer group mb-2.5 flex items-center justify-center"
-                              >
-                                <img
-                                  src={att.dataUrl}
-                                  alt={att.name}
-                                  className={`w-full object-contain transition-transform duration-200 group-hover:scale-[1.02] ${
-                                    imageAttachments.length === 1
-                                      ? "max-h-[480px] min-h-[240px]"
-                                      : "h-72 sm:h-80"
-                                  }`}
-                                />
-                                <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                                  <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-bold">
-                                    View Full Size
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="truncate">
-                                  <p
-                                    className="text-xs font-bold text-gray-800 truncate"
-                                    title={att.name}
-                                  >
-                                    {att.name}
-                                  </p>
-                                  <p className="text-[10px] text-gray-400 font-medium">
-                                    {Math.round(att.size / 1024)} KB
-                                  </p>
-                                </div>
-
-                                <a
-                                  href={att.dataUrl}
-                                  download={att.name}
-                                  className="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
-                                >
-                                  Save
-                                </a>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Non-Image (PDF) Attachments */}
-                      {otherAttachments.length > 0 && (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                          {otherAttachments.map((att) => (
-                            <div
-                              key={att.id}
-                              className="bg-white rounded-xl p-3 border border-gray-200 flex items-center justify-between gap-3 hover:border-[#00A19B]/40 transition-all"
-                            >
-                              <div className="flex items-center gap-3 min-w-0">
-                                <div className="w-11 h-11 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
-                                  PDF
-                                </div>
-                                <div className="min-w-0">
-                                  <p
-                                    className="text-xs font-bold text-gray-800 truncate"
-                                    title={att.name}
-                                  >
-                                    {att.name}
-                                  </p>
-                                  <p className="text-[10px] text-gray-400 font-medium">
-                                    {Math.round(att.size / 1024)} KB
-                                  </p>
-                                </div>
-                              </div>
-
-                              <a
-                                href={att.dataUrl}
-                                download={att.name}
-                                className="px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
-                              >
-                                Save
-                              </a>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <TimelineTrack
+              entries={sortedEntries}
+              onPreviewMedia={onPreviewMedia}
+              singleColumnImages={showAddForm}
+            />
           )}
         </div>
 

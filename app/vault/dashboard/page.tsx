@@ -16,8 +16,9 @@ import {
   fileToDataUrl,
   sortTimelineEntries,
   isValidDisplayDate,
+  formatTimelineDate,
 } from "@/lib/vault-types";
-import { TimelineBuilder, TimelineViewer } from "@/components/vault-timeline";
+import { TimelineEntriesPanel, TimelineEntryComposer, TimelineViewer } from "@/components/vault-timeline";
 
 interface VaultItem {
   id: string;
@@ -49,6 +50,7 @@ export default function VaultDashboard() {
   const [createTimelineDraft, setCreateTimelineDraft] = useState<TimelineDraft>(() =>
     createEmptyTimelineDraft()
   );
+  const [createEditingEntryId, setCreateEditingEntryId] = useState<string | null>(null);
   const [isUploadingMedia, setIsUploadingMedia] = useState(false);
   const [previewMedia, setPreviewMedia] = useState<VaultAttachment | null>(null);
 
@@ -77,6 +79,7 @@ export default function VaultDashboard() {
   const [editTimelineDraft, setEditTimelineDraft] = useState<TimelineDraft>(() =>
     createEmptyTimelineDraft()
   );
+  const [editEditingEntryId, setEditEditingEntryId] = useState<string | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const [editFormLoading, setEditFormLoading] = useState(false);
 
@@ -183,7 +186,19 @@ export default function VaultDashboard() {
           setCreateFormLoading(false);
           return;
         }
-        finalTimelineEntries.push(buildTimelineEntryFromDraft(createTimelineDraft));
+        if (createEditingEntryId) {
+          const existing = finalTimelineEntries.find((e) => e.id === createEditingEntryId);
+          const updated = buildTimelineEntryFromDraft(
+            createTimelineDraft,
+            createEditingEntryId,
+            existing?.createdAt
+          );
+          finalTimelineEntries = finalTimelineEntries.map((e) =>
+            e.id === createEditingEntryId ? updated : e
+          );
+        } else {
+          finalTimelineEntries.push(buildTimelineEntryFromDraft(createTimelineDraft));
+        }
       }
       if (finalTimelineEntries.length === 0) {
         setCreateError("Please add at least one timeline entry (text or media).");
@@ -233,6 +248,7 @@ export default function VaultDashboard() {
         setCreateAttachments([]);
         setCreateTimelineEntries([]);
         setCreateTimelineDraft(createEmptyTimelineDraft());
+        setCreateEditingEntryId(null);
         setCreateCategory("note");
         loadItems(true);
       }
@@ -290,6 +306,7 @@ export default function VaultDashboard() {
         enteredPassword,
       });
       setEditTimelineDraft(createEmptyTimelineDraft());
+      setEditEditingEntryId(null);
     } catch {
       alert("Failed to decrypt content for editing.");
     }
@@ -341,7 +358,19 @@ export default function VaultDashboard() {
           setEditFormLoading(false);
           return;
         }
-        finalTimelineEntries.push(buildTimelineEntryFromDraft(editTimelineDraft));
+        if (editEditingEntryId) {
+          const existing = finalTimelineEntries.find((e) => e.id === editEditingEntryId);
+          const updated = buildTimelineEntryFromDraft(
+            editTimelineDraft,
+            editEditingEntryId,
+            existing?.createdAt
+          );
+          finalTimelineEntries = finalTimelineEntries.map((e) =>
+            e.id === editEditingEntryId ? updated : e
+          );
+        } else {
+          finalTimelineEntries.push(buildTimelineEntryFromDraft(editTimelineDraft));
+        }
       }
       if (finalTimelineEntries.length === 0) {
         setEditError("Please add at least one timeline entry (text or media).");
@@ -390,6 +419,7 @@ export default function VaultDashboard() {
       } else {
         setEditItem(null);
         setEditTimelineDraft(createEmptyTimelineDraft());
+        setEditEditingEntryId(null);
         loadItems(true);
       }
     } catch (err) {
@@ -557,15 +587,75 @@ export default function VaultDashboard() {
     setIsRestoring(false);
   }
 
-  const galleryImages: VaultAttachment[] = viewItem
-    ? (viewItem.category === "timeline"
+  function commitCreateTimelineDraft() {
+    if (!hasTimelineDraftContent(createTimelineDraft)) return;
+    if (createEditingEntryId) {
+      const existing = createTimelineEntries.find((e) => e.id === createEditingEntryId);
+      const updated = buildTimelineEntryFromDraft(
+        createTimelineDraft,
+        createEditingEntryId,
+        existing?.createdAt
+      );
+      setCreateTimelineEntries((prev) =>
+        prev.map((e) => (e.id === createEditingEntryId ? updated : e))
+      );
+      setCreateEditingEntryId(null);
+    } else {
+      setCreateTimelineEntries((prev) => [
+        ...prev,
+        buildTimelineEntryFromDraft(createTimelineDraft),
+      ]);
+    }
+    setCreateTimelineDraft(createEmptyTimelineDraft());
+  }
+
+  function commitEditTimelineDraft() {
+    if (!editItem || !hasTimelineDraftContent(editTimelineDraft)) return;
+    if (editEditingEntryId) {
+      const existing = editItem.timelineEntries.find((e) => e.id === editEditingEntryId);
+      const updated = buildTimelineEntryFromDraft(
+        editTimelineDraft,
+        editEditingEntryId,
+        existing?.createdAt
+      );
+      setEditItem({
+        ...editItem,
+        timelineEntries: editItem.timelineEntries.map((e) =>
+          e.id === editEditingEntryId ? updated : e
+        ),
+      });
+      setEditEditingEntryId(null);
+    } else {
+      setEditItem({
+        ...editItem,
+        timelineEntries: [
+          ...editItem.timelineEntries,
+          buildTimelineEntryFromDraft(editTimelineDraft),
+        ],
+      });
+    }
+    setEditTimelineDraft(createEmptyTimelineDraft());
+  }
+
+  const galleryImages: VaultAttachment[] = (
+    viewItem
+      ? viewItem.category === "timeline"
         ? sortTimelineEntries(viewItem.timelineEntries, "asc").flatMap((e) => e.attachments)
         : viewItem.attachments
-      ).filter((att) => att.type.startsWith("image/"))
-    : [];
+      : showCreateModal && createCategory === "timeline"
+      ? sortTimelineEntries(createTimelineEntries, "asc").flatMap((e) => e.attachments)
+      : editItem && editItem.category === "timeline"
+      ? sortTimelineEntries(editItem.timelineEntries, "asc").flatMap((e) => e.attachments)
+      : []
+  ).filter((att) => att.type.startsWith("image/"));
   const currentPreviewIndex = previewMedia
     ? galleryImages.findIndex((a) => a.id === previewMedia.id)
     : -1;
+
+  const showCreateTimelineSplit =
+    createCategory === "timeline" && createTimelineEntries.length > 0;
+  const showEditTimelineSplit =
+    Boolean(editItem && editItem.category === "timeline" && editItem.timelineEntries.length > 0);
 
   return (
     <div className="min-h-screen bg-[#E4DDD3] p-4 sm:p-8">
@@ -787,67 +877,131 @@ export default function VaultDashboard() {
 
       {/* Create Modal */}
       {showCreateModal && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${createCategory === "timeline" ? "max-w-xl" : "max-w-lg"} shadow-2xl max-h-[92vh] overflow-y-auto`}>
-            <h2 className="text-2xl font-bold text-[#17211F] mb-4">Create New Locker</h2>
-            
-            {/* Category Selector */}
-            <div className="mb-4">
-              <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {VAULT_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => setCreateCategory(cat.id)}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      createCategory === cat.id
-                        ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    }`}
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+          <div
+            className={`bg-white rounded-3xl p-6 sm:p-8 w-full shadow-2xl flex flex-col ${
+              showCreateTimelineSplit
+                ? "max-w-6xl h-[88vh] overflow-hidden"
+                : `${createCategory === "timeline" ? "max-w-xl" : "max-w-lg"} max-h-[92vh] overflow-y-auto`
+            }`}
+          >
+            <h2 className="text-2xl font-bold text-[#17211F] mb-4 shrink-0">Create New Locker</h2>
+
+            <form
+              onSubmit={handleCreateSubmit}
+              className={showCreateTimelineSplit ? "flex-1 min-h-0 flex flex-col" : "space-y-4"}
+              autoComplete="off"
+            >
+              <div
+                className={
+                  showCreateTimelineSplit
+                    ? "flex-1 min-h-0 flex flex-col-reverse lg:flex-row gap-6"
+                    : "space-y-4"
+                }
+              >
+                {showCreateTimelineSplit && (
+                  <div
+                    key="create-timeline-left"
+                    className="flex-1 lg:w-7/12 min-h-0 flex flex-col"
                   >
-                    <span>{cat.icon}</span>
-                    <span>{cat.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <TimelineEntriesPanel
+                      entries={createTimelineEntries}
+                      onPreviewMedia={setPreviewMedia}
+                      editingEntryId={createEditingEntryId}
+                      onEditEntry={(entry) => {
+                        setCreateEditingEntryId(entry.id);
+                        setCreateTimelineDraft({
+                          date: formatTimelineDate(entry.date),
+                          time: entry.time || "",
+                          title: entry.title || "",
+                          text: entry.text,
+                          attachments: entry.attachments,
+                        });
+                      }}
+                      onDeleteEntry={(id) => {
+                        if (createEditingEntryId === id) {
+                          setCreateEditingEntryId(null);
+                          setCreateTimelineDraft(createEmptyTimelineDraft());
+                        }
+                        setCreateTimelineEntries((prev) => prev.filter((e) => e.id !== id));
+                      }}
+                    />
+                  </div>
+                )}
 
-            <form onSubmit={handleCreateSubmit} className="space-y-4" autoComplete="off">
-              {/* Decoy hidden inputs to prevent Chrome autofill heuristics */}
-              <div style={{ position: "absolute", left: "-9999px", opacity: 0, height: 0, width: 0, overflow: "hidden" }} aria-hidden="true">
-                <input type="text" name="fake_user" tabIndex={-1} autoComplete="off" />
-                <input type="password" name="fake_pass" tabIndex={-1} autoComplete="off" />
-              </div>
-              
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Title</label>
-                <input
-                  required
-                  name="title"
-                  placeholder={
-                    createCategory === "timeline"
-                      ? "e.g. Home Renovation, Medical Log, Trip Journal"
-                      : createCategory === "receipt"
-                      ? "e.g. Apple Store Receipt, Grocery"
-                      : createCategory === "media"
-                      ? "e.g. ID Card Photo, Vacation Scan"
-                      : "Title of your locker"
+                <div
+                  key="create-form-right"
+                  className={
+                    showCreateTimelineSplit
+                      ? "w-full lg:w-5/12 shrink-0 min-h-0 overflow-y-auto lg:border-l lg:border-gray-200 lg:pl-6 space-y-4 pr-1"
+                      : "space-y-4"
                   }
-                  autoComplete="off"
-                  className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
-                />
-              </div>
+                >
+                  {/* Category Selector */}
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {VAULT_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => setCreateCategory(cat.id)}
+                          className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                            createCategory === cat.id
+                              ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
+                              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                          }`}
+                        >
+                          <span>{cat.icon}</span>
+                          <span>{cat.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              {createCategory === "timeline" ? (
-                <TimelineBuilder
-                  entries={createTimelineEntries}
-                  onChange={setCreateTimelineEntries}
-                  draft={createTimelineDraft}
-                  onDraftChange={setCreateTimelineDraft}
-                  onUploadingChange={setIsUploadingMedia}
-                />
-              ) : (
+                  {/* Decoy hidden inputs to prevent Chrome autofill heuristics */}
+                  <div style={{ position: "absolute", left: "-9999px", opacity: 0, height: 0, width: 0, overflow: "hidden" }} aria-hidden="true">
+                    <input type="text" name="fake_user" tabIndex={-1} autoComplete="off" />
+                    <input type="password" name="fake_pass" tabIndex={-1} autoComplete="off" />
+                  </div>
+                  
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Title</label>
+                    <input
+                      required
+                      name="title"
+                      placeholder={
+                        createCategory === "timeline"
+                          ? "e.g. Home Renovation, Medical Log, Trip Journal"
+                          : createCategory === "receipt"
+                          ? "e.g. Apple Store Receipt, Grocery"
+                          : createCategory === "media"
+                          ? "e.g. ID Card Photo, Vacation Scan"
+                          : "Title of your locker"
+                      }
+                      autoComplete="off"
+                      className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+                    />
+                  </div>
+
+                  {createCategory === "timeline" ? (
+                    <TimelineEntryComposer
+                      draft={createTimelineDraft}
+                      onDraftChange={setCreateTimelineDraft}
+                      onCommitEntry={commitCreateTimelineDraft}
+                      onCancel={
+                        createEditingEntryId
+                          ? () => {
+                              setCreateEditingEntryId(null);
+                              setCreateTimelineDraft(createEmptyTimelineDraft());
+                            }
+                          : undefined
+                      }
+                      cancelLabel="Cancel Edit"
+                      isEditingEntry={Boolean(createEditingEntryId)}
+                      onUploadingChange={setIsUploadingMedia}
+                    />
+                  ) : (
                 <>
                   {/* Attachments Upload Zone */}
                   <div>
@@ -974,6 +1128,7 @@ export default function VaultDashboard() {
                     setCreateAttachments([]);
                     setCreateTimelineEntries([]);
                     setCreateTimelineDraft(createEmptyTimelineDraft());
+                    setCreateEditingEntryId(null);
                     setCreateCategory("note");
                   }}
                   className="flex-1 py-3 font-bold text-[#17211F]/60 hover:bg-gray-100 rounded-xl transition cursor-pointer"
@@ -987,6 +1142,8 @@ export default function VaultDashboard() {
                 >
                   {createFormLoading ? "Encrypting..." : "Create"}
                 </button>
+              </div>
+                </div>
               </div>
             </form>
           </div>
@@ -1186,53 +1343,120 @@ export default function VaultDashboard() {
 
       {/* Edit Locker Modal */}
       {editItem && (
-        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${editItem.category === "timeline" ? "max-w-xl" : "max-w-lg"} shadow-2xl relative max-h-[92vh] overflow-y-auto`}>
-            <h2 className="text-2xl font-bold text-[#17211F] mb-4">Edit Locker</h2>
+        <div className="fixed inset-0 bg-black/40 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+          <div
+            className={`bg-white rounded-3xl p-6 sm:p-8 w-full shadow-2xl relative flex flex-col ${
+              showEditTimelineSplit
+                ? "max-w-6xl h-[88vh] overflow-hidden"
+                : `${editItem.category === "timeline" ? "max-w-xl" : "max-w-lg"} max-h-[92vh] overflow-y-auto`
+            }`}
+          >
+            <h2 className="text-2xl font-bold text-[#17211F] mb-4 shrink-0">Edit Locker</h2>
 
-            {/* Category Selector */}
-            <div className="mb-4">
-              <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-                {VAULT_CATEGORIES.map((cat) => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => handleEditCategoryChange(cat.id)}
-                    className={`py-2 px-2.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                      editItem.category === cat.id
-                        ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
-                        : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                    }`}
+            <form
+              onSubmit={handleEditSubmit}
+              className={showEditTimelineSplit ? "flex-1 min-h-0 flex flex-col" : "space-y-4"}
+              autoComplete="off"
+            >
+              <div
+                className={
+                  showEditTimelineSplit
+                    ? "flex-1 min-h-0 flex flex-col-reverse lg:flex-row gap-6"
+                    : "space-y-4"
+                }
+              >
+                {showEditTimelineSplit && (
+                  <div
+                    key="edit-timeline-left"
+                    className="flex-1 lg:w-7/12 min-h-0 flex flex-col"
                   >
-                    <span>{cat.icon}</span>
-                    <span>{cat.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+                    <TimelineEntriesPanel
+                      entries={editItem.timelineEntries}
+                      onPreviewMedia={setPreviewMedia}
+                      editingEntryId={editEditingEntryId}
+                      onEditEntry={(entry) => {
+                        setEditEditingEntryId(entry.id);
+                        setEditTimelineDraft({
+                          date: formatTimelineDate(entry.date),
+                          time: entry.time || "",
+                          title: entry.title || "",
+                          text: entry.text,
+                          attachments: entry.attachments,
+                        });
+                      }}
+                      onDeleteEntry={(id) => {
+                        if (editEditingEntryId === id) {
+                          setEditEditingEntryId(null);
+                          setEditTimelineDraft(createEmptyTimelineDraft());
+                        }
+                        setEditItem({
+                          ...editItem,
+                          timelineEntries: editItem.timelineEntries.filter((e) => e.id !== id),
+                        });
+                      }}
+                    />
+                  </div>
+                )}
 
-            <form onSubmit={handleEditSubmit} className="space-y-4" autoComplete="off">
-              {/* Decoy hidden inputs to prevent Chrome autofill heuristics */}
-              <div style={{ position: "absolute", left: "-9999px", opacity: 0, height: 0, width: 0, overflow: "hidden" }} aria-hidden="true">
-                <input type="text" name="fake_user" tabIndex={-1} autoComplete="off" />
-                <input type="password" name="fake_pass" tabIndex={-1} autoComplete="off" />
-              </div>
+                <div
+                  key="edit-form-right"
+                  className={
+                    showEditTimelineSplit
+                      ? "w-full lg:w-5/12 shrink-0 min-h-0 overflow-y-auto lg:border-l lg:border-gray-200 lg:pl-6 space-y-4 pr-1"
+                      : "space-y-4"
+                  }
+                >
+                  {/* Category Selector */}
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1 block mb-2">Category</label>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                      {VAULT_CATEGORIES.map((cat) => (
+                        <button
+                          key={cat.id}
+                          type="button"
+                          onClick={() => handleEditCategoryChange(cat.id)}
+                          className={`py-2 px-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1 transition-all cursor-pointer ${
+                            editItem.category === cat.id
+                              ? "bg-[#00A19B] text-white shadow-md shadow-[#00A19B]/20"
+                              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                          }`}
+                        >
+                          <span>{cat.icon}</span>
+                          <span>{cat.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-              <div>
-                <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Title</label>
-                <input required defaultValue={editItem.title} name="title" autoComplete="off" className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50" />
-              </div>
+                  {/* Decoy hidden inputs to prevent Chrome autofill heuristics */}
+                  <div style={{ position: "absolute", left: "-9999px", opacity: 0, height: 0, width: 0, overflow: "hidden" }} aria-hidden="true">
+                    <input type="text" name="fake_user" tabIndex={-1} autoComplete="off" />
+                    <input type="password" name="fake_pass" tabIndex={-1} autoComplete="off" />
+                  </div>
 
-              {editItem.category === "timeline" ? (
-                <TimelineBuilder
-                  entries={editItem.timelineEntries}
-                  onChange={(entries) => setEditItem({ ...editItem, timelineEntries: entries })}
-                  draft={editTimelineDraft}
-                  onDraftChange={setEditTimelineDraft}
-                  onUploadingChange={setIsUploadingMedia}
-                />
-              ) : (
+                  <div>
+                    <label className="text-xs font-bold text-[#17211F]/60 uppercase ml-1">Title</label>
+                    <input required defaultValue={editItem.title} name="title" autoComplete="off" className="w-full bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 text-sm font-medium focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50" />
+                  </div>
+
+                  {editItem.category === "timeline" ? (
+                    <TimelineEntryComposer
+                      draft={editTimelineDraft}
+                      onDraftChange={setEditTimelineDraft}
+                      onCommitEntry={commitEditTimelineDraft}
+                      onCancel={
+                        editEditingEntryId
+                          ? () => {
+                              setEditEditingEntryId(null);
+                              setEditTimelineDraft(createEmptyTimelineDraft());
+                            }
+                          : undefined
+                      }
+                      cancelLabel="Cancel Edit"
+                      isEditingEntry={Boolean(editEditingEntryId)}
+                      onUploadingChange={setIsUploadingMedia}
+                    />
+                  ) : (
                 <>
                   {/* Attachments Section */}
                   <div>
@@ -1349,8 +1573,20 @@ export default function VaultDashboard() {
               </div>
               {editError && <p className="text-red-500 text-sm font-bold text-center">{editError}</p>}
               <div className="flex gap-3 pt-2">
-                <button type="button" onClick={() => setEditItem(null)} className="flex-1 py-3 font-bold text-[#17211F]/60 hover:bg-gray-100 rounded-xl transition cursor-pointer">Cancel</button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditItem(null);
+                    setEditEditingEntryId(null);
+                    setEditTimelineDraft(createEmptyTimelineDraft());
+                  }}
+                  className="flex-1 py-3 font-bold text-[#17211F]/60 hover:bg-gray-100 rounded-xl transition cursor-pointer"
+                >
+                  Cancel
+                </button>
                 <button disabled={editFormLoading || isUploadingMedia} type="submit" className="flex-1 bg-[#00A19B] text-white font-bold py-3 rounded-xl shadow-[0_8px_20px_rgba(0,161,155,0.28)] hover:-translate-y-0.5 transition disabled:opacity-50 cursor-pointer">Save Changes</button>
+              </div>
+                </div>
               </div>
             </form>
           </div>
