@@ -15,6 +15,7 @@ import {
   parseDecryptedContent,
   fileToDataUrl,
   sortTimelineEntries,
+  isValidDisplayDate,
 } from "@/lib/vault-types";
 import { TimelineBuilder, TimelineViewer } from "@/components/vault-timeline";
 
@@ -177,6 +178,11 @@ export default function VaultDashboard() {
     let finalTimelineEntries = [...createTimelineEntries];
     if (createCategory === "timeline") {
       if (hasTimelineDraftContent(createTimelineDraft)) {
+        if (!isValidDisplayDate(createTimelineDraft.date)) {
+          setCreateError("Please enter the timeline date in dd/mm/yyyy format.");
+          setCreateFormLoading(false);
+          return;
+        }
         finalTimelineEntries.push(buildTimelineEntryFromDraft(createTimelineDraft));
       }
       if (finalTimelineEntries.length === 0) {
@@ -330,6 +336,11 @@ export default function VaultDashboard() {
     let finalTimelineEntries = [...editItem.timelineEntries];
     if (editItem.category === "timeline") {
       if (hasTimelineDraftContent(editTimelineDraft)) {
+        if (!isValidDisplayDate(editTimelineDraft.date)) {
+          setEditError("Please enter the timeline date in dd/mm/yyyy format.");
+          setEditFormLoading(false);
+          return;
+        }
         finalTimelineEntries.push(buildTimelineEntryFromDraft(editTimelineDraft));
       }
       if (finalTimelineEntries.length === 0) {
@@ -984,9 +995,15 @@ export default function VaultDashboard() {
 
       {/* View Item Modal */}
       {viewItem && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className={`bg-white rounded-3xl p-6 sm:p-8 w-full ${viewItem.category === "timeline" ? "max-w-2xl" : "max-w-xl"} max-h-[90vh] shadow-2xl relative flex flex-col`}>
-            <div className="flex items-start justify-between gap-4 mb-4 pr-8">
+        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-3 sm:p-6">
+          <div
+            className={`bg-white rounded-3xl p-6 sm:p-8 w-full shadow-2xl relative flex flex-col ${
+              viewItem.category === "timeline"
+                ? "max-w-6xl h-[88vh] overflow-hidden"
+                : "max-w-xl max-h-[90vh]"
+            }`}
+          >
+            <div className="flex items-start justify-between gap-4 mb-4 pr-8 shrink-0">
               <div>
                 <div className="flex items-center gap-2 mb-1.5">
                   <span className="text-xs font-bold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
@@ -1018,7 +1035,13 @@ export default function VaultDashboard() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto space-y-4 pr-1">
+            <div
+              className={`flex-1 min-h-0 flex flex-col ${
+                viewItem.category === "timeline"
+                  ? "overflow-hidden"
+                  : "overflow-y-auto space-y-4 pr-1"
+              }`}
+            >
               {viewItem.category === "timeline" ? (
                 <TimelineViewer
                   entries={viewItem.timelineEntries}

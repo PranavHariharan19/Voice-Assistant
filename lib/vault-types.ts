@@ -10,7 +10,7 @@ export interface VaultAttachment {
 
 export interface TimelineEntry {
   id: string;
-  date: string; // YYYY-MM-DD
+  date: string; // Stored internally as YYYY-MM-DD for accurate sorting
   time?: string; // HH:MM
   title?: string;
   text: string;
@@ -19,7 +19,7 @@ export interface TimelineEntry {
 }
 
 export interface TimelineDraft {
-  date: string;
+  date: string; // Display format DD/MM/YYYY in form inputs
   time: string;
   title: string;
   text: string;
@@ -41,9 +41,57 @@ export function getTodayDateInput(): string {
   return `${y}-${m}-${d}`;
 }
 
+export function getTodayDisplayDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${d}/${m}/${y}`;
+}
+
+export function isValidDisplayDate(value: string): boolean {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value.trim());
+  if (!match) return false;
+  const day = Number(match[1]);
+  const month = Number(match[2]);
+  const year = Number(match[3]);
+  const parsed = new Date(year, month - 1, day);
+  return (
+    parsed.getFullYear() === year &&
+    parsed.getMonth() === month - 1 &&
+    parsed.getDate() === day
+  );
+}
+
+export function toIsoDateKey(value: string): string {
+  const trimmed = value.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(trimmed);
+  if (match) {
+    const [, day, month, year] = match;
+    return `${year}-${month.padStart(2, "0")}-${day.padStart(2, "0")}`;
+  }
+  return getTodayDateInput();
+}
+
+export function formatTimelineDate(dateStr: string): string {
+  if (!dateStr) return "";
+  const trimmed = dateStr.trim();
+  if (/^\d{2}\/\d{2}\/\d{4}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const parts = trimmed.split("-");
+  if (parts.length === 3 && parts[0].length === 4) {
+    return `${parts[2].padStart(2, "0")}/${parts[1].padStart(2, "0")}/${parts[0]}`;
+  }
+  return dateStr;
+}
+
 export function createEmptyTimelineDraft(): TimelineDraft {
   return {
-    date: getTodayDateInput(),
+    date: getTodayDisplayDate(),
     time: "",
     title: "",
     text: "",
@@ -64,7 +112,7 @@ export function buildTimelineEntryFromDraft(
 ): TimelineEntry {
   return {
     id: existingId || `tl_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-    date: draft.date || getTodayDateInput(),
+    date: toIsoDateKey(draft.date),
     time: draft.time.trim() || undefined,
     title: draft.title.trim() || undefined,
     text: draft.text.trim(),
@@ -78,8 +126,8 @@ export function sortTimelineEntries(
   order: "asc" | "desc" = "asc"
 ): TimelineEntry[] {
   return [...entries].sort((a, b) => {
-    const keyA = `${a.date}T${a.time || "00:00"}`;
-    const keyB = `${b.date}T${b.time || "00:00"}`;
+    const keyA = `${toIsoDateKey(a.date)}T${a.time || "00:00"}`;
+    const keyB = `${toIsoDateKey(b.date)}T${b.time || "00:00"}`;
     const cmp = keyA.localeCompare(keyB);
     if (cmp !== 0) return order === "asc" ? cmp : -cmp;
     const createdCmp = (a.createdAt || "").localeCompare(b.createdAt || "");
@@ -101,7 +149,7 @@ export function parseDecryptedContent(raw: string): DecryptedVaultData {
         const timelineEntries: TimelineEntry[] = Array.isArray(parsed.timelineEntries)
           ? parsed.timelineEntries.map((entry: Partial<TimelineEntry>, idx: number) => ({
               id: entry.id || `tl_migrated_${idx}`,
-              date: entry.date || getTodayDateInput(),
+              date: entry.date ? toIsoDateKey(entry.date) : getTodayDateInput(),
               time: entry.time || undefined,
               title: entry.title || undefined,
               text: entry.text || "",
@@ -189,17 +237,5 @@ export async function fileToDataUrl(file: File): Promise<VaultAttachment> {
       reader.onerror = reject;
       reader.readAsDataURL(file);
     }
-  });
-}
-
-export function formatTimelineDate(dateStr: string): string {
-  if (!dateStr) return "";
-  const parts = dateStr.split("-").map(Number);
-  if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
-  const dateObj = new Date(parts[0], parts[1] - 1, parts[2]);
-  return dateObj.toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
   });
 }

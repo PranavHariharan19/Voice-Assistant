@@ -11,13 +11,9 @@ import {
   sortTimelineEntries,
   fileToDataUrl,
   formatTimelineDate,
+  isValidDisplayDate,
+  toIsoDateKey,
 } from "@/lib/vault-types";
-
-interface AttachmentGridProps {
-  attachments: VaultAttachment[];
-  onRemove?: (id: string) => void;
-  onPreview?: (att: VaultAttachment) => void;
-}
 
 export function DraftAttachmentChips({
   attachments,
@@ -72,7 +68,8 @@ interface TimelineEntryComposerProps {
   draft: TimelineDraft;
   onDraftChange: (draft: TimelineDraft) => void;
   onCommitEntry: () => void;
-  onCancelEdit?: () => void;
+  onCancel?: () => void;
+  cancelLabel?: string;
   isEditingEntry?: boolean;
   submitLabel?: string;
   isSaving?: boolean;
@@ -83,13 +80,15 @@ export function TimelineEntryComposer({
   draft,
   onDraftChange,
   onCommitEntry,
-  onCancelEdit,
+  onCancel,
+  cancelLabel = "Cancel",
   isEditingEntry = false,
   submitLabel,
   isSaving = false,
   onUploadingChange,
 }: TimelineEntryComposerProps) {
   const [isUploading, setIsUploading] = useState(false);
+  const [dateError, setDateError] = useState<string | null>(null);
 
   async function handleFiles(files: FileList | null) {
     if (!files || files.length === 0) return;
@@ -113,36 +112,77 @@ export function TimelineEntryComposer({
     }
   }
 
+  function handleCommitClick() {
+    if (!isValidDisplayDate(draft.date)) {
+      setDateError("Enter date as dd/mm/yyyy.");
+      return;
+    }
+    setDateError(null);
+    onCommitEntry();
+  }
+
   const canCommit = hasTimelineDraftContent(draft) && !isUploading && !isSaving;
 
   return (
-    <div className="bg-gray-50/80 border border-gray-200 rounded-2xl p-3.5 space-y-3">
+    <div className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 space-y-3.5">
       <div className="flex items-center justify-between">
         <span className="text-xs font-bold uppercase tracking-wider text-[#00A19B]">
           {isEditingEntry ? "Edit Milestone" : "New Timeline Entry"}
         </span>
-        {isEditingEntry && onCancelEdit && (
+        {onCancel && (
           <button
             type="button"
-            onClick={onCancelEdit}
+            onClick={onCancel}
             className="text-xs font-bold text-gray-500 hover:text-gray-800 cursor-pointer"
           >
-            Cancel Edit
+            {cancelLabel}
           </button>
         )}
       </div>
 
-      <div className="grid grid-cols-2 gap-2.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
         <div>
           <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1">
-            Date
+            Date (dd/mm/yyyy)
           </label>
-          <input
-            type="date"
-            value={draft.date}
-            onChange={(e) => onDraftChange({ ...draft, date: e.target.value })}
-            className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-semibold text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
-          />
+          <div className="relative flex items-center">
+            <input
+              type="text"
+              placeholder="dd/mm/yyyy"
+              value={draft.date}
+              onChange={(e) => {
+                setDateError(null);
+                onDraftChange({ ...draft, date: e.target.value });
+              }}
+              className="w-full bg-white border border-gray-200 rounded-xl pl-3 pr-9 py-2 text-xs font-semibold text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+            />
+            <label
+              className="absolute right-2 p-1 text-gray-400 hover:text-[#00A19B] cursor-pointer"
+              title="Pick date from calendar"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M3.5 0a.5.5 0 0 1 .5.5V1h8V.5a.5.5 0 0 1 1 0V1h1a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V3a2 2 0 0 1 2-2h1V.5a.5.5 0 0 1 .5-.5zM1 4v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V4H1z" />
+              </svg>
+              <input
+                type="date"
+                value={isValidDisplayDate(draft.date) ? toIsoDateKey(draft.date) : ""}
+                onChange={(e) => {
+                  if (e.target.value) {
+                    setDateError(null);
+                    onDraftChange({
+                      ...draft,
+                      date: formatTimelineDate(e.target.value),
+                    });
+                  }
+                }}
+                className="sr-only"
+                tabIndex={-1}
+              />
+            </label>
+          </div>
+          {dateError && (
+            <p className="text-[11px] font-bold text-red-500 mt-1 ml-1">{dateError}</p>
+          )}
         </div>
         <div>
           <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1">
@@ -163,22 +203,22 @@ export function TimelineEntryComposer({
           value={draft.title}
           onChange={(e) => onDraftChange({ ...draft, title: e.target.value })}
           placeholder="Milestone label (optional, e.g. Initial Checkup, Day 1)"
-          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-xs font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
         />
       </div>
 
       <div>
         <textarea
-          rows={2}
+          rows={4}
           value={draft.text}
           onChange={(e) => onDraftChange({ ...draft, text: e.target.value })}
           placeholder="Write what happened at this milestone..."
-          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 text-sm font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+          className="w-full bg-white border border-gray-200 rounded-xl px-3 py-2.5 text-sm font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
         />
       </div>
 
       <div>
-        <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-xl p-2.5 text-center bg-white hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer">
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-xl p-3 text-center bg-white hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer">
           <input
             type="file"
             multiple
@@ -205,16 +245,27 @@ export function TimelineEntryComposer({
         />
       </div>
 
-      <button
-        type="button"
-        disabled={!canCommit}
-        onClick={onCommitEntry}
-        className="w-full py-2.5 rounded-xl text-xs font-bold bg-[#17211F] text-white hover:bg-[#00A19B] transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
-      >
-        {isSaving
-          ? "Saving..."
-          : submitLabel || (isEditingEntry ? "Save Milestone Changes" : "+ Add Entry to Timeline")}
-      </button>
+      <div className="flex items-center gap-2 pt-1">
+        {onCancel && (
+          <button
+            type="button"
+            onClick={onCancel}
+            className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#17211F]/60 hover:bg-gray-200/70 transition-colors cursor-pointer"
+          >
+            {cancelLabel}
+          </button>
+        )}
+        <button
+          type="button"
+          disabled={!canCommit}
+          onClick={handleCommitClick}
+          className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[#00A19B] text-white hover:bg-[#008984] shadow-sm shadow-[#00A19B]/20 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+        >
+          {isSaving
+            ? "Saving..."
+            : submitLabel || (isEditingEntry ? "Save Milestone Changes" : "+ Add Entry to Timeline")}
+        </button>
+      </div>
     </div>
   );
 }
@@ -259,7 +310,7 @@ export function TimelineBuilder({
   function handleStartEdit(entry: TimelineEntry) {
     setEditingEntryId(entry.id);
     onDraftChange({
-      date: entry.date,
+      date: formatTimelineDate(entry.date),
       time: entry.time || "",
       title: entry.title || "",
       text: entry.text,
@@ -285,7 +336,8 @@ export function TimelineBuilder({
         draft={draft}
         onDraftChange={onDraftChange}
         onCommitEntry={handleCommitDraft}
-        onCancelEdit={handleCancelEdit}
+        onCancel={editingEntryId ? handleCancelEdit : undefined}
+        cancelLabel="Cancel Edit"
         isEditingEntry={Boolean(editingEntryId)}
         onUploadingChange={onUploadingChange}
       />
@@ -398,7 +450,7 @@ export function TimelineViewer({
   onQuickAppend,
 }: TimelineViewerProps) {
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [showAddForm, setShowAddForm] = useState(false);
   const [quickDraft, setQuickDraft] = useState<TimelineDraft>(() =>
     createEmptyTimelineDraft()
   );
@@ -408,9 +460,11 @@ export function TimelineViewer({
   const sortedEntries = sortTimelineEntries(entries, sortOrder).filter((entry) => {
     if (!searchFilter.trim()) return true;
     const q = searchFilter.toLowerCase();
+    const displayDate = formatTimelineDate(entry.date);
     return (
       (entry.title && entry.title.toLowerCase().includes(q)) ||
       entry.text.toLowerCase().includes(q) ||
+      displayDate.includes(q) ||
       entry.date.includes(q) ||
       entry.attachments.some((a) => a.name.toLowerCase().includes(q))
     );
@@ -428,27 +482,39 @@ export function TimelineViewer({
       const entry = buildTimelineEntryFromDraft(quickDraft);
       await onQuickAppend(entry);
       setQuickDraft(createEmptyTimelineDraft());
-      setShowQuickAdd(false);
+      setShowAddForm(false);
     } finally {
       setIsSavingQuickAdd(false);
     }
   }
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col flex-1 min-h-0 gap-4">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-gray-100">
-        <div className="flex items-center gap-2 text-xs font-bold text-gray-500">
-          <span>
-            {entries.length} {entries.length === 1 ? "milestone" : "milestones"}
-          </span>
-          {totalAttachments > 0 && (
-            <>
-              <span>•</span>
-              <span>
-                {totalAttachments} {totalAttachments === 1 ? "file" : "files"}
-              </span>
-            </>
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100 shrink-0">
+        <div className="flex items-center gap-3 flex-wrap">
+          <div className="flex items-center gap-2 text-xs font-bold text-gray-500">
+            <span>
+              {entries.length} {entries.length === 1 ? "milestone" : "milestones"}
+            </span>
+            {totalAttachments > 0 && (
+              <>
+                <span>•</span>
+                <span>
+                  {totalAttachments} {totalAttachments === 1 ? "file" : "files"}
+                </span>
+              </>
+            )}
+          </div>
+
+          {entries.length >= 4 && (
+            <input
+              type="text"
+              value={searchFilter}
+              onChange={(e) => setSearchFilter(e.target.value)}
+              placeholder="Filter by keyword or dd/mm/yyyy..."
+              className="w-56 sm:w-64 bg-gray-50 border border-gray-200 rounded-xl px-3 py-1.5 text-xs font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/40"
+            />
           )}
         </div>
 
@@ -456,7 +522,7 @@ export function TimelineViewer({
           <button
             type="button"
             onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}
-            className="px-3 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-700 transition-colors cursor-pointer flex items-center gap-1.5"
+            className="px-3.5 py-2 rounded-xl bg-gray-100 hover:bg-gray-200 text-xs font-bold text-gray-700 transition-colors cursor-pointer flex items-center gap-1.5"
           >
             <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
               <path fillRule="evenodd" d="M11.5 15a.5.5 0 0 0 .5-.5V2.707l3.146 3.147a.5.5 0 0 0 .708-.708l-4-4a.5.5 0 0 0-.708 0l-4 4a.5.5 0 1 0 .708.708L11 2.707V14.5a.5.5 0 0 0 .5.5zm-7-14a.5.5 0 0 1 .5.5v11.793l3.146-3.147a.5.5 0 0 1 .708.708l-4 4a.5.5 0 0 1-.708 0l-4-4a.5.5 0 0 1 .708-.708L4 13.293V1.5a.5.5 0 0 1 .5-.5z" />
@@ -464,143 +530,195 @@ export function TimelineViewer({
             {sortOrder === "asc" ? "Oldest First" : "Newest First"}
           </button>
 
-          {onQuickAppend && (
+          {onQuickAppend && !showAddForm && (
             <button
               type="button"
-              onClick={() => setShowQuickAdd(!showQuickAdd)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                showQuickAdd
-                  ? "bg-gray-200 text-gray-700"
-                  : "bg-[#00A19B] text-white shadow-sm shadow-[#00A19B]/20 hover:bg-[#008b85]"
-              }`}
+              onClick={() => setShowAddForm(true)}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B] text-white shadow-sm shadow-[#00A19B]/25 hover:bg-[#008984] transition-colors cursor-pointer"
             >
-              {showQuickAdd ? "Close" : "+ Add Entry"}
+              Add Entry
             </button>
           )}
         </div>
       </div>
 
-      {/* Inline Search when timeline has 4+ entries */}
-      {entries.length >= 4 && (
-        <input
-          type="text"
-          value={searchFilter}
-          onChange={(e) => setSearchFilter(e.target.value)}
-          placeholder="Filter milestones by keyword or date (YYYY-MM-DD)..."
-          className="w-full bg-gray-50 border border-gray-200 rounded-xl px-3.5 py-2 text-xs font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/40"
-        />
-      )}
+      {/* Main Split Container: Timeline on Left (or Full Width when form closed), Add Form on Right */}
+      <div className="flex-1 min-h-0 flex flex-col-reverse lg:flex-row gap-6">
+        {/* Timeline Track Pane */}
+        <div
+          className={`min-h-0 overflow-y-auto pr-2 transition-all duration-200 ${
+            showAddForm ? "flex-1 lg:w-7/12" : "w-full"
+          }`}
+        >
+          {sortedEntries.length === 0 ? (
+            <div className="py-16 text-center text-sm text-gray-400 font-medium">
+              {entries.length === 0
+                ? "No timeline entries yet. Click 'Add Entry' to add your first milestone."
+                : "No milestones match your filter."}
+            </div>
+          ) : (
+            <div className="relative pl-7 border-l-2 border-[#00A19B]/25 space-y-6 ml-3 py-2 max-w-4xl">
+              {sortedEntries.map((entry) => {
+                const imageAttachments = entry.attachments.filter((a) =>
+                  a.type.startsWith("image/")
+                );
+                const otherAttachments = entry.attachments.filter(
+                  (a) => !a.type.startsWith("image/")
+                );
 
-      {/* Quick Append Composer */}
-      {showQuickAdd && onQuickAppend && (
-        <TimelineEntryComposer
-          draft={quickDraft}
-          onDraftChange={setQuickDraft}
-          onCommitEntry={handleSaveQuickAdd}
-          submitLabel="Save Entry to Timeline"
-          isSaving={isSavingQuickAdd}
-        />
-      )}
+                return (
+                  <div key={entry.id} className="relative">
+                    {/* Node Dot */}
+                    <span className="absolute -left-[35px] top-2 w-4 h-4 rounded-full bg-[#00A19B] ring-4 ring-white shadow-sm" />
 
-      {/* Timeline Track */}
-      {sortedEntries.length === 0 ? (
-        <div className="py-10 text-center text-sm text-gray-400 font-medium">
-          {entries.length === 0
-            ? "No timeline entries yet. Click '+ Add Entry' to start."
-            : "No milestones match your filter."}
-        </div>
-      ) : (
-        <div className="relative pl-6 border-l-2 border-[#00A19B]/25 space-y-5 ml-2.5 py-1">
-          {sortedEntries.map((entry) => (
-            <div key={entry.id} className="relative">
-              {/* Node Dot */}
-              <span className="absolute -left-[31px] top-1.5 w-3.5 h-3.5 rounded-full bg-[#00A19B] ring-4 ring-white shadow-sm" />
-
-              <div className="bg-gray-50/90 border border-gray-200/80 rounded-2xl p-4 space-y-2.5 hover:border-[#00A19B]/35 transition-colors">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
-                      {formatTimelineDate(entry.date)}
-                    </span>
-                    {entry.time && (
-                      <span className="text-xs font-semibold text-gray-400">
-                        {entry.time}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                {entry.title && (
-                  <h4 className="text-base font-bold text-[#17211F]">
-                    {entry.title}
-                  </h4>
-                )}
-
-                {entry.text && (
-                  <p className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed">
-                    {entry.text}
-                  </p>
-                )}
-
-                {entry.attachments.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-                    {entry.attachments.map((att) => (
-                      <div
-                        key={att.id}
-                        className="bg-white rounded-xl p-2.5 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
-                      >
-                        {att.type.startsWith("image/") ? (
-                          <div
-                            onClick={() => onPreviewMedia(att)}
-                            className="relative h-32 w-full rounded-lg overflow-hidden bg-gray-100 cursor-pointer group mb-2"
-                          >
-                            <img
-                              src={att.dataUrl}
-                              alt={att.name}
-                              className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                            />
-                            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white text-xs font-bold">
-                              View Full
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="h-20 w-full rounded-lg bg-red-50 text-red-600 flex flex-col items-center justify-center gap-1 mb-2">
-                            <span className="text-xs font-bold uppercase tracking-wider">
-                              PDF Document
+                    <div className="bg-gray-50/90 border border-gray-200/80 rounded-2xl p-5 space-y-3.5 hover:border-[#00A19B]/35 transition-colors">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-xs font-bold px-3 py-1 rounded-full bg-[#00A19B]/10 text-[#00A19B]">
+                            {formatTimelineDate(entry.date)}
+                          </span>
+                          {entry.time && (
+                            <span className="text-xs font-semibold text-gray-400">
+                              {entry.time}
                             </span>
-                          </div>
-                        )}
-
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="truncate">
-                            <p
-                              className="text-xs font-bold text-gray-800 truncate"
-                              title={att.name}
-                            >
-                              {att.name}
-                            </p>
-                            <p className="text-[10px] text-gray-400 font-medium">
-                              {Math.round(att.size / 1024)} KB
-                            </p>
-                          </div>
-
-                          <a
-                            href={att.dataUrl}
-                            download={att.name}
-                            className="px-2 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-[11px] font-semibold shrink-0 transition-colors"
-                          >
-                            Save
-                          </a>
+                          )}
                         </div>
                       </div>
-                    ))}
+
+                      {entry.title && (
+                        <h4 className="text-lg font-bold text-[#17211F]">
+                          {entry.title}
+                        </h4>
+                      )}
+
+                      {entry.text && (
+                        <p className="text-sm sm:text-base text-gray-700 whitespace-pre-wrap leading-relaxed">
+                          {entry.text}
+                        </p>
+                      )}
+
+                      {/* Large Image Display */}
+                      {imageAttachments.length > 0 && (
+                        <div
+                          className={`grid gap-4 pt-1 ${
+                            imageAttachments.length === 1 || showAddForm
+                              ? "grid-cols-1"
+                              : "grid-cols-1 md:grid-cols-2"
+                          }`}
+                        >
+                          {imageAttachments.map((att) => (
+                            <div
+                              key={att.id}
+                              className="bg-white rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
+                            >
+                              <div
+                                onClick={() => onPreviewMedia(att)}
+                                className="relative w-full rounded-xl overflow-hidden bg-gray-100 cursor-pointer group mb-2.5 flex items-center justify-center"
+                              >
+                                <img
+                                  src={att.dataUrl}
+                                  alt={att.name}
+                                  className={`w-full object-contain transition-transform duration-200 group-hover:scale-[1.02] ${
+                                    imageAttachments.length === 1
+                                      ? "max-h-[480px] min-h-[240px]"
+                                      : "h-72 sm:h-80"
+                                  }`}
+                                />
+                                <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                                  <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-bold">
+                                    View Full Size
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="truncate">
+                                  <p
+                                    className="text-xs font-bold text-gray-800 truncate"
+                                    title={att.name}
+                                  >
+                                    {att.name}
+                                  </p>
+                                  <p className="text-[10px] text-gray-400 font-medium">
+                                    {Math.round(att.size / 1024)} KB
+                                  </p>
+                                </div>
+
+                                <a
+                                  href={att.dataUrl}
+                                  download={att.name}
+                                  className="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                                >
+                                  Save
+                                </a>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
+                      {/* Non-Image (PDF) Attachments */}
+                      {otherAttachments.length > 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                          {otherAttachments.map((att) => (
+                            <div
+                              key={att.id}
+                              className="bg-white rounded-xl p-3 border border-gray-200 flex items-center justify-between gap-3 hover:border-[#00A19B]/40 transition-all"
+                            >
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="w-11 h-11 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
+                                  PDF
+                                </div>
+                                <div className="min-w-0">
+                                  <p
+                                    className="text-xs font-bold text-gray-800 truncate"
+                                    title={att.name}
+                                  >
+                                    {att.name}
+                                  </p>
+                                  <p className="text-[10px] text-gray-400 font-medium">
+                                    {Math.round(att.size / 1024)} KB
+                                  </p>
+                                </div>
+                              </div>
+
+                              <a
+                                href={att.dataUrl}
+                                download={att.name}
+                                className="px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                              >
+                                Save
+                              </a>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
+                );
+              })}
             </div>
-          ))}
+          )}
         </div>
-      )}
+
+        {/* Right Side Form Panel (Visible only when Add Entry is clicked) */}
+        {showAddForm && onQuickAppend && (
+          <div className="w-full lg:w-5/12 shrink-0 min-h-0 overflow-y-auto border-b lg:border-b-0 lg:border-l border-gray-200 pb-4 lg:pb-0 lg:pl-6">
+            <TimelineEntryComposer
+              draft={quickDraft}
+              onDraftChange={setQuickDraft}
+              onCommitEntry={handleSaveQuickAdd}
+              onCancel={() => {
+                setShowAddForm(false);
+                setQuickDraft(createEmptyTimelineDraft());
+              }}
+              cancelLabel="Cancel"
+              submitLabel="Save Entry to Timeline"
+              isSaving={isSavingQuickAdd}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }
