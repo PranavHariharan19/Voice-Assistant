@@ -71,8 +71,21 @@ export async function verifyVault(formData: FormData) {
     const [userRes, settingsRes, itemsRes] = await Promise.all([
       supabase.auth.getUser(),
       supabase.from('vault_settings').select('master_password').single(),
-      supabase.from('vault_items').select('*').order('created_at', { ascending: false })
+      supabase
+        .from('vault_items')
+        .select('*')
+        .order('position', { ascending: true })
+        .order('created_at', { ascending: false })
     ])
+
+    let items = itemsRes.data
+    if (itemsRes.error) {
+      const fallback = await supabase
+        .from('vault_items')
+        .select('*')
+        .order('created_at', { ascending: false })
+      items = fallback.data
+    }
 
     if (!userRes.data?.user) return { error: 'Unauthorized' }
 
@@ -85,7 +98,7 @@ export async function verifyVault(formData: FormData) {
       return { error: 'Incorrect master password' }
     }
 
-    return { success: true, items: itemsRes.data || [] }
+    return { success: true, items: items || [] }
   } catch (err: any) {
     return { error: err.message || 'Internal Server Error in verifyVault' }
   }
@@ -96,15 +109,52 @@ export async function getVaultItems() {
     const supabase = await getSupabase()
     const [userRes, itemsRes] = await Promise.all([
       supabase.auth.getUser(),
-      supabase.from('vault_items').select('*').order('created_at', { ascending: false })
+      supabase
+        .from('vault_items')
+        .select('*')
+        .order('position', { ascending: true })
+        .order('created_at', { ascending: false })
     ])
 
     if (!userRes.data?.user) return { error: 'Unauthorized' }
 
-    if (itemsRes.error) return { error: itemsRes.error.message }
+    if (itemsRes.error) {
+      const fallback = await supabase
+        .from('vault_items')
+        .select('*')
+        .order('created_at', { ascending: false })
+      if (fallback.error) return { error: fallback.error.message }
+      return { items: fallback.data || [] }
+    }
     return { items: itemsRes.data || [] }
   } catch (err: any) {
     return { error: err.message || 'Internal Server Error' }
+  }
+}
+
+export async function updateVaultItemsOrder(orderedIds: string[]) {
+  try {
+    const supabase = await getSupabase()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) return { error: 'Unauthorized' }
+
+    const results = await Promise.all(
+      orderedIds.map((id, index) =>
+        supabase
+          .from('vault_items')
+          .update({ position: index })
+          .eq('id', id)
+          .eq('user_id', user.id)
+      )
+    )
+
+    const firstErr = results.find((r) => r.error)?.error
+    if (firstErr) {
+      return { error: firstErr.message, fallback: true }
+    }
+    return { success: true }
+  } catch (err: any) {
+    return { error: err.message || 'Internal Server Error', fallback: true }
   }
 }
 

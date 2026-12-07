@@ -1,0 +1,170 @@
+"use client";
+
+import { useSortable } from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+
+export interface VaultItemRecord {
+  id: string;
+  title: string;
+  content: string;
+  requires_item_password: boolean;
+  item_password_hash: string | null;
+  created_at: string;
+  position?: number | null;
+}
+
+interface VaultCardContentProps {
+  item: VaultItemRecord;
+  isBackupMode: boolean;
+  isSelected: boolean;
+  dragEnabled: boolean;
+  isOverlay?: boolean;
+  onCardClick: () => void;
+  onEditClick: () => void;
+  onDeleteClick: () => void;
+}
+
+export function VaultCardContent({
+  item,
+  isBackupMode,
+  isSelected,
+  dragEnabled,
+  isOverlay = false,
+  onCardClick,
+  onEditClick,
+  onDeleteClick,
+}: VaultCardContentProps) {
+  return (
+    <div
+      onClick={isOverlay ? undefined : onCardClick}
+      className={`group relative bg-white/75 backdrop-blur-md border rounded-2xl p-6 flex flex-col justify-between h-48 select-none transition-[box-shadow,border-color,background-color] duration-150 ${
+        isOverlay
+          ? "shadow-2xl ring-2 ring-[#00A19B] border-[#00A19B] bg-white/95 scale-[1.03] cursor-grabbing"
+          : isBackupMode && isSelected
+          ? "border-[#00A19B] ring-2 ring-[#00A19B]/30 shadow-sm hover:shadow-lg cursor-pointer"
+          : dragEnabled
+          ? "border-[#17211F]/10 shadow-sm hover:shadow-lg hover:border-[#00A19B]/30 cursor-grab active:cursor-grabbing"
+          : "border-[#17211F]/10 shadow-sm hover:shadow-lg cursor-pointer"
+      }`}
+    >
+      {isBackupMode ? (
+        <div className="absolute top-4 left-4 z-10">
+          <input
+            type="checkbox"
+            checked={isSelected}
+            onChange={() => {}}
+            className="w-5 h-5 accent-[#00A19B] rounded cursor-pointer pointer-events-none"
+          />
+        </div>
+      ) : (
+        <div className="absolute top-4 left-4 flex items-center gap-2 text-[#17211F]/40">
+          {item.requires_item_password && (
+            <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16" className="text-[#17211F]/50">
+              <path d="M8 1a2 2 0 0 1 2 2v4H6V3a2 2 0 0 1 2-2zm3 6V3a3 3 0 0 0-6 0v4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z" />
+            </svg>
+          )}
+          {dragEnabled && (
+            <span
+              className="opacity-0 group-hover:opacity-60 transition-opacity"
+              title="Drag to reorder"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M7 2a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM7 5a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zM7 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-3 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm3 0a1 1 0 1 1-2 0 1 1 0 0 1 2 0z" />
+              </svg>
+            </span>
+          )}
+        </div>
+      )}
+
+      {!isBackupMode && !isOverlay && (
+        <div
+          className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity"
+          onPointerDown={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          onTouchStart={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onEditClick();
+            }}
+            className="p-2 text-[#17211F]/30 hover:text-[#00A19B] bg-white/80 rounded-full shadow-sm cursor-pointer"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+              <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onDeleteClick();
+            }}
+            className="p-2 text-[#17211F]/30 hover:text-red-500 bg-white/80 rounded-full shadow-sm cursor-pointer"
+          >
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+              <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z" />
+              <path fillRule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z" />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      <h2 className="text-xl font-bold text-[#17211F] mt-4 line-clamp-2">{item.title}</h2>
+      <div className="text-right text-xs font-bold text-[#17211F]/40 mt-auto">
+        {new Date(item.created_at).toLocaleDateString("en-GB")}{" "}
+        {new Date(item.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+      </div>
+    </div>
+  );
+}
+
+interface SortableVaultCardProps extends VaultCardContentProps {
+  id: string;
+}
+
+export function SortableVaultCard({
+  id,
+  dragEnabled,
+  ...props
+}: SortableVaultCardProps) {
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id,
+    disabled: !dragEnabled,
+  });
+
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+  };
+
+  if (isDragging) {
+    return (
+      <div
+        ref={setNodeRef}
+        style={style}
+        className="h-48 rounded-2xl border-2 border-dashed border-[#00A19B]/50 bg-[#00A19B]/5 opacity-60"
+      />
+    );
+  }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      {...attributes}
+      {...(dragEnabled ? listeners : {})}
+      className="touch-manipulation"
+    >
+      <VaultCardContent dragEnabled={dragEnabled} {...props} />
+    </div>
+  );
+}

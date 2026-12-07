@@ -3,7 +3,32 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import CryptoJS from "crypto-js";
-import { getVaultItems, createVaultItem, updateVaultItem, deleteVaultItem } from "../actions";
+import {
+  DndContext,
+  DragOverlay,
+  DragStartEvent,
+  DragEndEvent,
+  KeyboardSensor,
+  MouseSensor,
+  TouchSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  rectSortingStrategy,
+  sortableKeyboardCoordinates,
+} from "@dnd-kit/sortable";
+import {
+  getVaultItems,
+  createVaultItem,
+  updateVaultItem,
+  deleteVaultItem,
+  updateVaultItemsOrder,
+} from "../actions";
+import { SortableVaultCard, VaultCardContent } from "@/components/vault-sortable-card";
 import {
   VaultCategory,
   VaultAttachment,
@@ -27,6 +52,34 @@ interface VaultItem {
   requires_item_password: boolean;
   item_password_hash: string | null;
   created_at: string;
+  position?: number | null;
+}
+
+const VAULT_ORDER_STORAGE_KEY = "vault_items_order";
+
+function applySavedOrder(serverItems: VaultItem[]): VaultItem[] {
+  const hasServerPositions = serverItems.some(
+    (item) => typeof item.position === "number" && item.position !== 0
+  );
+  if (hasServerPositions) {
+    return serverItems;
+  }
+
+  try {
+    const raw = localStorage.getItem(VAULT_ORDER_STORAGE_KEY);
+    if (!raw) return serverItems;
+    const savedOrder: string[] = JSON.parse(raw);
+    if (!Array.isArray(savedOrder) || savedOrder.length === 0) return serverItems;
+
+    const orderIndex = new Map(savedOrder.map((id, idx) => [id, idx]));
+    const newItems = serverItems.filter((item) => !orderIndex.has(item.id));
+    const existingItems = serverItems
+      .filter((item) => orderIndex.has(item.id))
+      .sort((a, b) => (orderIndex.get(a.id) ?? 0) - (orderIndex.get(b.id) ?? 0));
+    return [...newItems, ...existingItems];
+  } catch {
+    return serverItems;
+  }
 }
 
 const VAULT_CATEGORIES: { id: VaultCategory; label: string; icon: string }[] = [
@@ -105,17 +158,37 @@ export default function VaultDashboard() {
   const [isRestoring, setIsRestoring] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState("");
+  const [activeDragId, setActiveDragId] = useState<string | null>(null);
+
+  const vaultSensors = useSensors(
+    useSensor(MouseSensor, {
+      activationConstraint: {
+        distance: 8,
+      },
+    }),
+    useSensor(TouchSensor, {
+      activationConstraint: {
+        delay: 200,
+        tolerance: 8,
+      },
+    }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+    })
+  );
 
   const ENCRYPTION_KEY = process.env.NEXT_PUBLIC_ITEM_ENCRYPTION_KEY || "fallback_item_key";
 
   const filteredItems = items.filter(item => item.title.toLowerCase().includes(searchQuery.toLowerCase()));
+  const dragEnabled = !isBackupMode && searchQuery.trim().length === 0;
+  const activeDragItem = activeDragId ? items.find((i) => i.id === activeDragId) ?? null : null;
 
   useEffect(() => {
     let hasCached = false;
     try {
       const cached = sessionStorage.getItem("vault_cached_items");
       if (cached) {
-        setItems(JSON.parse(cached));
+        setItems(applySavedOrder(JSON.parse(cached)));
         setLoading(false);
         hasCached = true;
       }
@@ -127,12 +200,41 @@ export default function VaultDashboard() {
     if (!silent) setLoading(true);
     const res = await getVaultItems();
     if (res.items) {
-      setItems(res.items);
+      const ordered = applySavedOrder(res.items as VaultItem[]);
+      setItems(ordered);
       try {
-        sessionStorage.setItem("vault_cached_items", JSON.stringify(res.items));
+        sessionStorage.setItem("vault_cached_items", JSON.stringify(ordered));
+        localStorage.setItem(
+          VAULT_ORDER_STORAGE_KEY,
+          JSON.stringify(ordered.map((i) => i.id))
+        );
       } catch {}
     }
     setLoading(false);
+  }
+
+  async function handleCardDragEnd(event: DragEndEvent) {
+    setActiveDragId(null);
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+
+    const oldIndex = items.findIndex((item) => item.id === active.id);
+    const newIndex = items.findIndex((item) => item.id === over.id);
+    if (oldIndex === -1 || newIndex === -1) return;
+
+    const reordered = arrayMove(items, oldIndex, newIndex).map((item, idx) => ({
+      ...item,
+      position: idx,
+    }));
+
+    setItems(reordered);
+    const orderedIds = reordered.map((i) => i.id);
+    try {
+      sessionStorage.setItem("vault_cached_items", JSON.stringify(reordered));
+      localStorage.setItem(VAULT_ORDER_STORAGE_KEY, JSON.stringify(orderedIds));
+    } catch {}
+
+    await updateVaultItemsOrder(orderedIds);
   }
 
   async function handleFileUpload(files: FileList | null, isEdit = false) {
@@ -759,44 +861,48 @@ export default function VaultDashboard() {
                 No lockers found matching &quot;{searchQuery}&quot;
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
-                {filteredItems.map((item) => (
-                  <div
-                  key={item.id}
-                  onClick={() => {
-                    if (isBackupMode) {
-                      const newSet = new Set(selectedItems);
-                      if (newSet.has(item.id)) newSet.delete(item.id);
-                      else newSet.add(item.id);
-                      setSelectedItems(newSet);
-                    } else {
-                      handleCardClick(item);
-                    }
-                  }}
-                  className={`group relative bg-white/70 backdrop-blur-md border rounded-2xl p-6 shadow-sm hover:shadow-lg transition flex flex-col justify-between h-48 cursor-pointer ${isBackupMode && selectedItems.has(item.id) ? 'border-[#00A19B] ring-2 ring-[#00A19B]/30' : 'border-[#17211F]/10'}`}
+              <DndContext
+                sensors={vaultSensors}
+                collisionDetection={closestCenter}
+                autoScroll={{
+                  enabled: true,
+                  threshold: { x: 0.1, y: 0.2 },
+                  acceleration: 18,
+                  interval: 5,
+                  layoutShiftCompensation: true,
+                }}
+                onDragStart={(event: DragStartEvent) => {
+                  setActiveDragId(String(event.active.id));
+                }}
+                onDragCancel={() => {
+                  setActiveDragId(null);
+                }}
+                onDragEnd={handleCardDragEnd}
+              >
+                <SortableContext
+                  items={filteredItems.map((i) => i.id)}
+                  strategy={rectSortingStrategy}
                 >
-                  {isBackupMode ? (
-                    <div className="absolute top-4 left-4 z-10">
-                      <input 
-                        type="checkbox"
-                        checked={selectedItems.has(item.id)}
-                        onChange={() => {}} 
-                        className="w-5 h-5 accent-[#00A19B] rounded cursor-pointer pointer-events-none"
-                      />
-                    </div>
-                  ) : item.requires_item_password && (
-                    <div className="absolute top-4 left-4 text-[#17211F]/50">
-                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" viewBox="0 0 16 16">
-                        <path d="M8 1a2 2 0 0 1 2 2v4H6V3a2 2 0 0 1 2-2zm3 6V3a3 3 0 0 0-6 0v4a2 2 0 0 0-2 2v5a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2z"/>
-                      </svg>
-                    </div>
-                  )}
-                  
-                  {!isBackupMode && (
-                    <div className="absolute top-4 right-4 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
+                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-6">
+                    {filteredItems.map((item) => (
+                      <SortableVaultCard
+                        key={item.id}
+                        id={item.id}
+                        item={item}
+                        isBackupMode={isBackupMode}
+                        isSelected={selectedItems.has(item.id)}
+                        dragEnabled={dragEnabled}
+                        onCardClick={() => {
+                          if (isBackupMode) {
+                            const newSet = new Set(selectedItems);
+                            if (newSet.has(item.id)) newSet.delete(item.id);
+                            else newSet.add(item.id);
+                            setSelectedItems(newSet);
+                          } else {
+                            handleCardClick(item);
+                          }
+                        }}
+                        onEditClick={() => {
                           if (item.requires_item_password) {
                             setPasswordPromptItem({ item, action: "edit" });
                             setPromptError(null);
@@ -804,34 +910,32 @@ export default function VaultDashboard() {
                             openEdit(item);
                           }
                         }}
-                        className="p-2 text-[#17211F]/30 hover:text-[#00A19B] bg-white/80 rounded-full shadow-sm"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                          <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5zm-9.761 5.175-.106.106-1.528 3.821 3.821-1.528.106-.106A.5.5 0 0 1 5 12.5V12h-.5a.5.5 0 0 1-.5-.5V11h-.5a.5.5 0 0 1-.468-.325z"/>
-                        </svg>
-                      </button>
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setItemToDelete(item);
-                        }}
-                        className="p-2 text-[#17211F]/30 hover:text-red-500 bg-white/80 rounded-full shadow-sm"
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-                          <path d="M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5zm3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0V6z"/>
-                          <path fillRule="evenodd" d="M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1v1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4H4.118zM2.5 3V2h11v1h-11z"/>
-                        </svg>
-                      </button>
-                    </div>
-                  )}
+                        onDeleteClick={() => setItemToDelete(item)}
+                      />
+                    ))}
+                  </div>
+                </SortableContext>
 
-                <h2 className="text-xl font-bold text-[#17211F] mt-4 line-clamp-2">{item.title}</h2>
-                <div className="text-right text-xs font-bold text-[#17211F]/40 mt-auto">
-                  {new Date(item.created_at).toLocaleDateString()} {new Date(item.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </div>
-              </div>
-            ))}
-              </div>
+                <DragOverlay
+                  dropAnimation={{
+                    duration: 180,
+                    easing: "cubic-bezier(0.2, 0, 0, 1)",
+                  }}
+                >
+                  {activeDragItem ? (
+                    <VaultCardContent
+                      item={activeDragItem}
+                      isBackupMode={isBackupMode}
+                      isSelected={selectedItems.has(activeDragItem.id)}
+                      dragEnabled={dragEnabled}
+                      isOverlay
+                      onCardClick={() => {}}
+                      onEditClick={() => {}}
+                      onDeleteClick={() => {}}
+                    />
+                  ) : null}
+                </DragOverlay>
+              </DndContext>
             )}
           </>
         )}
