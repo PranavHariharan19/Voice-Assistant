@@ -26,11 +26,26 @@ export interface TimelineDraft {
   attachments: VaultAttachment[];
 }
 
+export interface CommonData {
+  text: string;
+  attachments: VaultAttachment[];
+}
+
 export interface DecryptedVaultData {
   text: string;
   category: VaultCategory;
   attachments: VaultAttachment[];
   timelineEntries: TimelineEntry[];
+  commonData?: CommonData;
+}
+
+export function createEmptyCommonData(): CommonData {
+  return { text: "", attachments: [] };
+}
+
+export function hasCommonData(commonData?: CommonData | null): boolean {
+  if (!commonData) return false;
+  return Boolean(commonData.text.trim() || commonData.attachments.length > 0);
 }
 
 export function getTodayDateInput(): string {
@@ -166,11 +181,28 @@ export function parseDecryptedContent(raw: string): DecryptedVaultData {
               ? "receipt"
               : "note");
 
+        const commonData: CommonData | undefined =
+          parsed.commonData && typeof parsed.commonData === "object"
+            ? {
+                text: parsed.commonData.text || "",
+                attachments: Array.isArray(parsed.commonData.attachments)
+                  ? parsed.commonData.attachments
+                  : [],
+              }
+            : category === "timeline" &&
+                (parsed.text || (Array.isArray(parsed.attachments) && parsed.attachments.length > 0))
+              ? {
+                  text: parsed.text || "",
+                  attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+                }
+              : undefined;
+
         return {
           text: parsed.text || "",
           category,
           attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
           timelineEntries,
+          commonData,
         };
       }
     }

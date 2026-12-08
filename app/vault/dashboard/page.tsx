@@ -34,6 +34,7 @@ import {
   VaultAttachment,
   TimelineEntry,
   TimelineDraft,
+  CommonData,
   createEmptyTimelineDraft,
   hasTimelineDraftContent,
   buildTimelineEntryFromDraft,
@@ -114,6 +115,7 @@ export default function VaultDashboard() {
     category: VaultCategory;
     attachments: VaultAttachment[];
     timelineEntries: TimelineEntry[];
+    commonData?: CommonData;
     requires_item_password: boolean;
     item_password_hash: string | null;
     created_at: string;
@@ -127,6 +129,7 @@ export default function VaultDashboard() {
     category: VaultCategory;
     attachments: VaultAttachment[];
     timelineEntries: TimelineEntry[];
+    commonData?: CommonData;
     enteredPassword?: string;
   } | null>(null);
   const [editTimelineDraft, setEditTimelineDraft] = useState<TimelineDraft>(() =>
@@ -384,6 +387,7 @@ export default function VaultDashboard() {
         category: parsed.category,
         attachments: parsed.attachments,
         timelineEntries: parsed.timelineEntries,
+        commonData: parsed.commonData,
         requires_item_password: item.requires_item_password,
         item_password_hash: item.item_password_hash,
         created_at: item.created_at,
@@ -405,6 +409,7 @@ export default function VaultDashboard() {
         category: parsed.category,
         attachments: parsed.attachments,
         timelineEntries: parsed.timelineEntries,
+        commonData: parsed.commonData,
         enteredPassword,
       });
       setEditTimelineDraft(createEmptyTimelineDraft());
@@ -494,6 +499,7 @@ export default function VaultDashboard() {
               category: "timeline",
               attachments: [],
               timelineEntries: finalTimelineEntries,
+              commonData: editItem.commonData,
             })
           : JSON.stringify({
               version: 2,
@@ -532,15 +538,19 @@ export default function VaultDashboard() {
     }
   }
 
-  async function handleQuickAppendTimeline(newEntry: TimelineEntry) {
+  async function persistTimelineViewUpdate(
+    updatedEntries: TimelineEntry[],
+    updatedCommonData: CommonData | undefined,
+    errorLabel: string
+  ) {
     if (!viewItem) return;
-    const updatedEntries = [...viewItem.timelineEntries, newEntry];
     const payload = JSON.stringify({
       version: 3,
       text: viewItem.content,
       category: "timeline",
       attachments: viewItem.attachments,
       timelineEntries: updatedEntries,
+      commonData: updatedCommonData,
     });
 
     const encryptedContent = CryptoJS.AES.encrypt(payload, ENCRYPTION_KEY).toString();
@@ -555,15 +565,34 @@ export default function VaultDashboard() {
 
     const res = await updateVaultItem(newFormData);
     if (res.error) {
-      alert("Failed to save entry: " + res.error);
-      return;
+      alert(`Failed to save ${errorLabel}: ` + res.error);
+      throw new Error(res.error);
     }
 
     setViewItem({
       ...viewItem,
       timelineEntries: updatedEntries,
+      commonData: updatedCommonData,
     });
     loadItems(true);
+  }
+
+  async function handleQuickAppendTimeline(newEntry: TimelineEntry) {
+    if (!viewItem) return;
+    await persistTimelineViewUpdate(
+      [...viewItem.timelineEntries, newEntry],
+      viewItem.commonData,
+      "entry"
+    );
+  }
+
+  async function handleSaveCommonData(nextCommonData: CommonData) {
+    if (!viewItem) return;
+    await persistTimelineViewUpdate(
+      viewItem.timelineEntries,
+      nextCommonData,
+      "common data"
+    );
   }
 
   function handleEditCategoryChange(newCategory: VaultCategory) {
@@ -742,12 +771,18 @@ export default function VaultDashboard() {
   const galleryImages: VaultAttachment[] = (
     viewItem
       ? viewItem.category === "timeline"
-        ? sortTimelineEntries(viewItem.timelineEntries, "asc").flatMap((e) => e.attachments)
+        ? [
+            ...sortTimelineEntries(viewItem.timelineEntries, "asc").flatMap((e) => e.attachments),
+            ...(viewItem.commonData?.attachments ?? []),
+          ]
         : viewItem.attachments
       : showCreateModal && createCategory === "timeline"
       ? sortTimelineEntries(createTimelineEntries, "asc").flatMap((e) => e.attachments)
       : editItem && editItem.category === "timeline"
-      ? sortTimelineEntries(editItem.timelineEntries, "asc").flatMap((e) => e.attachments)
+      ? [
+          ...sortTimelineEntries(editItem.timelineEntries, "asc").flatMap((e) => e.attachments),
+          ...(editItem.commonData?.attachments ?? []),
+        ]
       : []
   ).filter((att) => att.type.startsWith("image/"));
   const currentPreviewIndex = previewMedia
@@ -1306,8 +1341,10 @@ export default function VaultDashboard() {
               {viewItem.category === "timeline" ? (
                 <TimelineViewer
                   entries={viewItem.timelineEntries}
+                  commonData={viewItem.commonData}
                   onPreviewMedia={setPreviewMedia}
                   onQuickAppend={handleQuickAppendTimeline}
+                  onSaveCommonData={handleSaveCommonData}
                 />
               ) : (
                 <>

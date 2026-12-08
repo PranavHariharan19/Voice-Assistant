@@ -5,8 +5,11 @@ import {
   VaultAttachment,
   TimelineEntry,
   TimelineDraft,
+  CommonData,
   createEmptyTimelineDraft,
+  createEmptyCommonData,
   hasTimelineDraftContent,
+  hasCommonData,
   buildTimelineEntryFromDraft,
   sortTimelineEntries,
   fileToDataUrl,
@@ -14,6 +17,21 @@ import {
   isValidDisplayDate,
   toIsoDateKey,
 } from "@/lib/vault-types";
+
+const ACCEPTED_FILE_TYPES =
+  "image/*,application/pdf,.doc,.docx,.txt,.csv,.xls,.xlsx,.ppt,.pptx";
+
+function getFileBadge(att: VaultAttachment): { label: string; isPdf: boolean } {
+  const lowerName = att.name.toLowerCase();
+  if (att.type === "application/pdf" || lowerName.endsWith(".pdf")) {
+    return { label: "PDF", isPdf: true };
+  }
+  const extMatch = /\.([a-z0-9]{1,5})$/i.exec(att.name);
+  return {
+    label: extMatch ? extMatch[1].toUpperCase() : "FILE",
+    isPdf: false,
+  };
+}
 
 export function DraftAttachmentChips({
   attachments,
@@ -26,41 +44,177 @@ export function DraftAttachmentChips({
 
   return (
     <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-36 overflow-y-auto pr-1">
-      {attachments.map((att) => (
-        <div
-          key={att.id}
-          className="relative flex items-center gap-2 p-2 bg-white border border-gray-200 rounded-xl"
-        >
-          {att.type.startsWith("image/") ? (
-            <img
-              src={att.dataUrl}
-              alt={att.name}
-              className="w-9 h-9 object-cover rounded-lg shrink-0 border border-gray-200"
-            />
-          ) : (
-            <div className="w-9 h-9 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-[10px] font-bold shrink-0">
-              PDF
-            </div>
-          )}
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
-            <p className="text-[10px] text-gray-400 font-medium">
-              {Math.round(att.size / 1024)} KB
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => onRemove(att.id)}
-            className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors cursor-pointer"
-            title="Remove file"
+      {attachments.map((att) => {
+        const badge = getFileBadge(att);
+        return (
+          <div
+            key={att.id}
+            className="relative flex items-center gap-2 p-2 bg-white border border-gray-200 rounded-xl"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
-              <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
-            </svg>
-          </button>
-        </div>
-      ))}
+            {att.type.startsWith("image/") ? (
+              <img
+                src={att.dataUrl}
+                alt={att.name}
+                className="w-9 h-9 object-cover rounded-lg shrink-0 border border-gray-200"
+              />
+            ) : (
+              <div
+                className={`w-9 h-9 rounded-lg flex items-center justify-center text-[10px] font-bold shrink-0 ${
+                  badge.isPdf
+                    ? "bg-red-100 text-red-600"
+                    : "bg-[#00A19B]/10 text-[#00A19B]"
+                }`}
+              >
+                {badge.label}
+              </div>
+            )}
+            <div className="flex-1 min-w-0">
+              <p className="text-xs font-medium text-gray-800 truncate">{att.name}</p>
+              <p className="text-[10px] text-gray-400 font-medium">
+                {Math.round(att.size / 1024)} KB
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onRemove(att.id)}
+              className="text-gray-400 hover:text-red-500 p-1 rounded-md transition-colors cursor-pointer"
+              title="Remove file"
+            >
+              <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" fill="currentColor" viewBox="0 0 16 16">
+                <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
+              </svg>
+            </button>
+          </div>
+        );
+      })}
     </div>
+  );
+}
+
+function AttachmentDisplayGrid({
+  attachments,
+  onPreviewMedia,
+  singleColumnImages = false,
+}: {
+  attachments: VaultAttachment[];
+  onPreviewMedia?: (att: VaultAttachment) => void;
+  singleColumnImages?: boolean;
+}) {
+  const imageAttachments = attachments.filter((a) => a.type.startsWith("image/"));
+  const otherAttachments = attachments.filter((a) => !a.type.startsWith("image/"));
+
+  return (
+    <>
+      {imageAttachments.length > 0 && (
+        <div
+          className={`grid gap-4 pt-1 ${
+            imageAttachments.length === 1 || singleColumnImages
+              ? "grid-cols-1"
+              : "grid-cols-1 md:grid-cols-2"
+          }`}
+        >
+          {imageAttachments.map((att) => (
+            <div
+              key={att.id}
+              className="bg-white rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
+            >
+              <div
+                onClick={() => onPreviewMedia?.(att)}
+                className={`relative w-full rounded-xl overflow-hidden bg-gray-100 mb-2.5 flex items-center justify-center ${
+                  onPreviewMedia ? "cursor-pointer group" : ""
+                }`}
+              >
+                <img
+                  src={att.dataUrl}
+                  alt={att.name}
+                  className={`w-full object-contain transition-transform duration-200 ${
+                    onPreviewMedia ? "group-hover:scale-[1.02]" : ""
+                  } ${
+                    imageAttachments.length === 1 && !singleColumnImages
+                      ? "max-h-[480px] min-h-[240px]"
+                      : singleColumnImages
+                      ? "max-h-[380px] min-h-[180px]"
+                      : "h-72 sm:h-80"
+                  }`}
+                />
+                {onPreviewMedia && (
+                  <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-bold">
+                      View Full Size
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <div className="truncate">
+                  <p className="text-xs font-bold text-gray-800 truncate" title={att.name}>
+                    {att.name}
+                  </p>
+                  <p className="text-[10px] text-gray-400 font-medium">
+                    {Math.round(att.size / 1024)} KB
+                  </p>
+                </div>
+
+                <a
+                  href={att.dataUrl}
+                  download={att.name}
+                  className="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                >
+                  Save
+                </a>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {otherAttachments.length > 0 && (
+        <div
+          className={`grid gap-3 pt-1 ${
+            singleColumnImages ? "grid-cols-1" : "grid-cols-1 sm:grid-cols-2"
+          }`}
+        >
+          {otherAttachments.map((att) => {
+            const badge = getFileBadge(att);
+            return (
+              <div
+                key={att.id}
+                className="bg-white rounded-xl p-3 border border-gray-200 flex items-center justify-between gap-3 hover:border-[#00A19B]/40 transition-all"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-lg flex items-center justify-center text-xs font-bold shrink-0 ${
+                      badge.isPdf
+                        ? "bg-red-50 text-red-600"
+                        : "bg-[#00A19B]/10 text-[#00A19B]"
+                    }`}
+                  >
+                    {badge.label}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-gray-800 truncate" title={att.name}>
+                      {att.name}
+                    </p>
+                    <p className="text-[10px] text-gray-400 font-medium">
+                      {Math.round(att.size / 1024)} KB
+                    </p>
+                  </div>
+                </div>
+
+                <a
+                  href={att.dataUrl}
+                  download={att.name}
+                  className="px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
+                >
+                  Save
+                </a>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -244,7 +398,7 @@ export function TimelineEntryComposer({
           <input
             type="file"
             multiple
-            accept="image/*,application/pdf"
+            accept={ACCEPTED_FILE_TYPES}
             onChange={(e) => {
               handleFiles(e.target.files);
               e.target.value = "";
@@ -252,7 +406,7 @@ export function TimelineEntryComposer({
             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
           />
           <p className="text-xs font-semibold text-gray-600 pointer-events-none">
-            {isUploading ? "Processing media..." : "+ Attach photos, receipts, or PDFs"}
+            {isUploading ? "Processing media..." : "+ Attach photos, receipts, or documents"}
           </p>
         </div>
 
@@ -292,6 +446,200 @@ export function TimelineEntryComposer({
   );
 }
 
+function CommonDataComposer({
+  initialData,
+  isEditing,
+  onSave,
+  onCancel,
+}: {
+  initialData: CommonData;
+  isEditing: boolean;
+  onSave: (data: CommonData) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [draft, setDraft] = useState<CommonData>(initialData);
+  const [isUploading, setIsUploading] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+
+  async function handleFiles(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    setIsUploading(true);
+    try {
+      const processed: VaultAttachment[] = [];
+      for (let i = 0; i < files.length; i++) {
+        processed.push(await fileToDataUrl(files[i]));
+      }
+      setDraft((prev) => ({
+        ...prev,
+        attachments: [...prev.attachments, ...processed],
+      }));
+    } catch (err) {
+      console.error("Failed to process file:", err);
+      alert("Failed to process attachment file.");
+    } finally {
+      setIsUploading(false);
+    }
+  }
+
+  async function handleSubmit() {
+    if (!isEditing && !hasCommonData(draft)) return;
+    setIsSaving(true);
+    try {
+      await onSave({
+        text: draft.text.trim(),
+        attachments: draft.attachments,
+      });
+    } finally {
+      setIsSaving(false);
+    }
+  }
+
+  const canSave = (isEditing || hasCommonData(draft)) && !isUploading && !isSaving;
+
+  return (
+    <div className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 space-y-4">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-bold uppercase tracking-wider text-[#00A19B]">
+          {isEditing ? "Edit Common Data" : "Add Common Data"}
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-xs font-bold text-gray-500 hover:text-gray-800 cursor-pointer"
+        >
+          Cancel
+        </button>
+      </div>
+
+      <div>
+        <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1">
+          Text / Shared Notes
+        </label>
+        <textarea
+          rows={5}
+          value={draft.text}
+          onChange={(e) => setDraft((prev) => ({ ...prev, text: e.target.value }))}
+          placeholder="Add shared notes, summary details, instructions, or reference info for this timeline..."
+          className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-sm font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+        />
+      </div>
+
+      <div>
+        <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1.5">
+          Images & Documents
+        </label>
+        <div className="border-2 border-dashed border-gray-200 hover:border-[#00A19B]/50 rounded-xl p-3.5 text-center bg-white hover:bg-[#00A19B]/5 transition-colors relative cursor-pointer">
+          <input
+            type="file"
+            multiple
+            accept={ACCEPTED_FILE_TYPES}
+            onChange={(e) => {
+              handleFiles(e.target.files);
+              e.target.value = "";
+            }}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+          <p className="text-xs font-semibold text-gray-600 pointer-events-none">
+            {isUploading
+              ? "Processing files..."
+              : "+ Attach images, PDFs, or documents"}
+          </p>
+          <p className="text-[10px] text-gray-400 mt-0.5 pointer-events-none">
+            Images, PDF, DOCX, TXT, CSV, XLSX
+          </p>
+        </div>
+
+        <DraftAttachmentChips
+          attachments={draft.attachments}
+          onRemove={(id) =>
+            setDraft((prev) => ({
+              ...prev,
+              attachments: prev.attachments.filter((a) => a.id !== id),
+            }))
+          }
+        />
+      </div>
+
+      <div className="flex items-center gap-2 pt-1">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="px-4 py-2.5 rounded-xl text-xs font-bold text-[#17211F]/60 hover:bg-gray-200/70 transition-colors cursor-pointer"
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          disabled={!canSave}
+          onClick={handleSubmit}
+          className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[#00A19B] text-white hover:bg-[#008984] shadow-sm shadow-[#00A19B]/20 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+        >
+          {isSaving ? "Saving..." : "Save Common Data"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function CommonDataViewer({
+  data,
+  onPreviewMedia,
+  onEdit,
+  onClose,
+}: {
+  data: CommonData;
+  onPreviewMedia: (att: VaultAttachment) => void;
+  onEdit?: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <div className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 sm:p-5 space-y-4">
+      <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-200/80">
+        <span className="text-xs font-bold uppercase tracking-wider text-[#00A19B]">
+          Common Data
+        </span>
+        <div className="flex items-center gap-2">
+          {onEdit && (
+            <button
+              type="button"
+              onClick={onEdit}
+              className="px-3 py-1 rounded-lg bg-white border border-gray-200 hover:border-[#00A19B] text-xs font-bold text-gray-700 hover:text-[#00A19B] transition-colors cursor-pointer"
+            >
+              Edit
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-xs font-bold text-gray-500 hover:text-gray-800 px-2 py-1 cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+
+      {data.text && (
+        <div className="bg-white rounded-xl p-4 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed border border-gray-200/80">
+          {data.text}
+        </div>
+      )}
+
+      {data.attachments.length > 0 && (
+        <div className="space-y-2">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400 block">
+            Attached Media & Documents ({data.attachments.length})
+          </span>
+          <AttachmentDisplayGrid
+            attachments={data.attachments}
+            onPreviewMedia={onPreviewMedia}
+            singleColumnImages
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
 interface TimelineTrackProps {
   entries: TimelineEntry[];
   onPreviewMedia?: (att: VaultAttachment) => void;
@@ -312,12 +660,6 @@ export function TimelineTrack({
   return (
     <div className="relative pl-7 border-l-2 border-[#00A19B]/25 space-y-6 ml-3 py-2 max-w-4xl">
       {entries.map((entry) => {
-        const imageAttachments = entry.attachments.filter((a) =>
-          a.type.startsWith("image/")
-        );
-        const otherAttachments = entry.attachments.filter(
-          (a) => !a.type.startsWith("image/")
-        );
         const isEditing = editingEntryId === entry.id;
 
         return (
@@ -375,9 +717,7 @@ export function TimelineTrack({
               </div>
 
               {entry.title && (
-                <h4 className="text-lg font-bold text-[#17211F]">
-                  {entry.title}
-                </h4>
+                <h4 className="text-lg font-bold text-[#17211F]">{entry.title}</h4>
               )}
 
               {entry.text && (
@@ -386,107 +726,12 @@ export function TimelineTrack({
                 </p>
               )}
 
-              {/* Large Image Display */}
-              {imageAttachments.length > 0 && (
-                <div
-                  className={`grid gap-4 pt-1 ${
-                    imageAttachments.length === 1 || singleColumnImages
-                      ? "grid-cols-1"
-                      : "grid-cols-1 md:grid-cols-2"
-                  }`}
-                >
-                  {imageAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="bg-white rounded-2xl p-3 border border-gray-200 flex flex-col justify-between group hover:border-[#00A19B]/40 transition-all"
-                    >
-                      <div
-                        onClick={() => onPreviewMedia?.(att)}
-                        className={`relative w-full rounded-xl overflow-hidden bg-gray-100 mb-2.5 flex items-center justify-center ${
-                          onPreviewMedia ? "cursor-pointer group" : ""
-                        }`}
-                      >
-                        <img
-                          src={att.dataUrl}
-                          alt={att.name}
-                          className={`w-full object-contain transition-transform duration-200 ${
-                            onPreviewMedia ? "group-hover:scale-[1.02]" : ""
-                          } ${
-                            imageAttachments.length === 1
-                              ? "max-h-[480px] min-h-[240px]"
-                              : "h-72 sm:h-80"
-                          }`}
-                        />
-                        {onPreviewMedia && (
-                          <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-                            <span className="px-3 py-1.5 rounded-full bg-black/70 text-white text-xs font-bold">
-                              View Full Size
-                            </span>
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="truncate">
-                          <p
-                            className="text-xs font-bold text-gray-800 truncate"
-                            title={att.name}
-                          >
-                            {att.name}
-                          </p>
-                          <p className="text-[10px] text-gray-400 font-medium">
-                            {Math.round(att.size / 1024)} KB
-                          </p>
-                        </div>
-
-                        <a
-                          href={att.dataUrl}
-                          download={att.name}
-                          className="px-2.5 py-1 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
-                        >
-                          Save
-                        </a>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Non-Image (PDF) Attachments */}
-              {otherAttachments.length > 0 && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  {otherAttachments.map((att) => (
-                    <div
-                      key={att.id}
-                      className="bg-white rounded-xl p-3 border border-gray-200 flex items-center justify-between gap-3 hover:border-[#00A19B]/40 transition-all"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-11 h-11 rounded-lg bg-red-50 text-red-600 flex items-center justify-center text-xs font-bold shrink-0">
-                          PDF
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            className="text-xs font-bold text-gray-800 truncate"
-                            title={att.name}
-                          >
-                            {att.name}
-                          </p>
-                          <p className="text-[10px] text-gray-400 font-medium">
-                            {Math.round(att.size / 1024)} KB
-                          </p>
-                        </div>
-                      </div>
-
-                      <a
-                        href={att.dataUrl}
-                        download={att.name}
-                        className="px-2.5 py-1.5 rounded-lg bg-gray-50 border border-gray-200 hover:border-[#00A19B] text-gray-700 hover:text-[#00A19B] text-xs font-semibold shrink-0 transition-colors"
-                      >
-                        Save
-                      </a>
-                    </div>
-                  ))}
-                </div>
+              {entry.attachments.length > 0 && (
+                <AttachmentDisplayGrid
+                  attachments={entry.attachments}
+                  onPreviewMedia={onPreviewMedia}
+                  singleColumnImages={singleColumnImages}
+                />
               )}
             </div>
           </div>
@@ -522,7 +767,7 @@ export function TimelineEntriesPanel({
         </span>
       </div>
 
-      <div className="flex-1 min-h-0 overflow-y-auto pr-2">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pr-2">
         <TimelineTrack
           entries={sortedEntries}
           onPreviewMedia={onPreviewMedia}
@@ -536,24 +781,33 @@ export function TimelineEntriesPanel({
   );
 }
 
+type RightPanelMode = "none" | "add-entry" | "add-common" | "view-common" | "edit-common";
+
 interface TimelineViewerProps {
   entries: TimelineEntry[];
+  commonData?: CommonData;
   onPreviewMedia: (att: VaultAttachment) => void;
   onQuickAppend?: (entry: TimelineEntry) => Promise<void>;
+  onSaveCommonData?: (data: CommonData) => Promise<void>;
 }
 
 export function TimelineViewer({
   entries,
+  commonData,
   onPreviewMedia,
   onQuickAppend,
+  onSaveCommonData,
 }: TimelineViewerProps) {
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
-  const [showAddForm, setShowAddForm] = useState(false);
+  const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("none");
   const [quickDraft, setQuickDraft] = useState<TimelineDraft>(() =>
     createEmptyTimelineDraft()
   );
   const [isSavingQuickAdd, setIsSavingQuickAdd] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
+
+  const hasExistingCommonData = hasCommonData(commonData);
+  const hasRightPanel = rightPanelMode !== "none";
 
   const sortedEntries = sortTimelineEntries(entries, sortOrder).filter((entry) => {
     if (!searchFilter.trim()) return true;
@@ -580,10 +834,16 @@ export function TimelineViewer({
       const entry = buildTimelineEntryFromDraft(quickDraft);
       await onQuickAppend(entry);
       setQuickDraft(createEmptyTimelineDraft());
-      setShowAddForm(false);
+      setRightPanelMode("none");
     } finally {
       setIsSavingQuickAdd(false);
     }
+  }
+
+  async function handleSaveCommon(nextData: CommonData) {
+    if (!onSaveCommonData) return;
+    await onSaveCommonData(nextData);
+    setRightPanelMode(hasCommonData(nextData) ? "view-common" : "none");
   }
 
   return (
@@ -616,7 +876,7 @@ export function TimelineViewer({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <button
             type="button"
             onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}
@@ -628,10 +888,44 @@ export function TimelineViewer({
             {sortOrder === "asc" ? "Oldest First" : "Newest First"}
           </button>
 
-          {onQuickAppend && !showAddForm && (
+          {onSaveCommonData && (
+            hasExistingCommonData ? (
+              <button
+                type="button"
+                onClick={() =>
+                  setRightPanelMode(
+                    rightPanelMode === "view-common" || rightPanelMode === "edit-common"
+                      ? "none"
+                      : "view-common"
+                  )
+                }
+                className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                  rightPanelMode === "view-common" || rightPanelMode === "edit-common"
+                    ? "bg-[#17211F] text-white"
+                    : "bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20"
+                }`}
+              >
+                {rightPanelMode === "view-common" || rightPanelMode === "edit-common"
+                  ? "Hide Common Data"
+                  : "View Common Data"}
+              </button>
+            ) : (
+              rightPanelMode !== "add-common" && (
+                <button
+                  type="button"
+                  onClick={() => setRightPanelMode("add-common")}
+                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20 transition-colors cursor-pointer"
+                >
+                  Add Common Data
+                </button>
+              )
+            )
+          )}
+
+          {onQuickAppend && rightPanelMode !== "add-entry" && (
             <button
               type="button"
-              onClick={() => setShowAddForm(true)}
+              onClick={() => setRightPanelMode("add-entry")}
               className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B] text-white shadow-sm shadow-[#00A19B]/25 hover:bg-[#008984] transition-colors cursor-pointer"
             >
               Add Entry
@@ -640,12 +934,12 @@ export function TimelineViewer({
         </div>
       </div>
 
-      {/* Main Split Container: Timeline on Left (or Full Width when form closed), Add Form on Right */}
-      <div className="flex-1 min-h-0 flex flex-col-reverse lg:flex-row gap-6">
-        {/* Timeline Track Pane */}
+      {/* Main Split Container: Timeline on Left (independent scroll), Form or Common Data on Right (independent scroll) */}
+      <div className="flex-1 min-h-0 flex flex-col-reverse lg:flex-row gap-6 overflow-hidden">
+        {/* Left Pane: Timeline Track */}
         <div
-          className={`min-h-0 overflow-y-auto pr-2 transition-all duration-200 ${
-            showAddForm ? "flex-1 lg:w-7/12" : "w-full"
+          className={`min-h-0 overflow-y-auto overscroll-contain pr-2 ${
+            hasRightPanel ? "flex-1 lg:w-7/12 lg:h-full" : "w-full h-full"
           }`}
         >
           {sortedEntries.length === 0 ? (
@@ -658,26 +952,57 @@ export function TimelineViewer({
             <TimelineTrack
               entries={sortedEntries}
               onPreviewMedia={onPreviewMedia}
-              singleColumnImages={showAddForm}
+              singleColumnImages={hasRightPanel}
             />
           )}
         </div>
 
-        {/* Right Side Form Panel (Visible only when Add Entry is clicked) */}
-        {showAddForm && onQuickAppend && (
-          <div className="w-full lg:w-5/12 shrink-0 min-h-0 overflow-y-auto border-b lg:border-b-0 lg:border-l border-gray-200 pb-4 lg:pb-0 lg:pl-6">
-            <TimelineEntryComposer
-              draft={quickDraft}
-              onDraftChange={setQuickDraft}
-              onCommitEntry={handleSaveQuickAdd}
-              onCancel={() => {
-                setShowAddForm(false);
-                setQuickDraft(createEmptyTimelineDraft());
-              }}
-              cancelLabel="Cancel"
-              submitLabel="Save Entry to Timeline"
-              isSaving={isSavingQuickAdd}
-            />
+        {/* Right Pane: Add Entry Form, Add/Edit Common Data Form, or Common Data Viewer */}
+        {hasRightPanel && (
+          <div className="w-full lg:w-5/12 shrink-0 max-h-[45vh] lg:max-h-none lg:h-full min-h-0 overflow-y-auto overscroll-contain border-b lg:border-b-0 lg:border-l border-gray-200 pb-4 lg:pb-0 lg:pl-6 pr-1">
+            {rightPanelMode === "add-entry" && onQuickAppend && (
+              <TimelineEntryComposer
+                draft={quickDraft}
+                onDraftChange={setQuickDraft}
+                onCommitEntry={handleSaveQuickAdd}
+                onCancel={() => {
+                  setRightPanelMode("none");
+                  setQuickDraft(createEmptyTimelineDraft());
+                }}
+                cancelLabel="Cancel"
+                submitLabel="Save Entry to Timeline"
+                isSaving={isSavingQuickAdd}
+              />
+            )}
+
+            {(rightPanelMode === "add-common" || rightPanelMode === "edit-common") &&
+              onSaveCommonData && (
+                <CommonDataComposer
+                  initialData={
+                    rightPanelMode === "edit-common" && commonData
+                      ? commonData
+                      : createEmptyCommonData()
+                  }
+                  isEditing={rightPanelMode === "edit-common"}
+                  onSave={handleSaveCommon}
+                  onCancel={() =>
+                    setRightPanelMode(
+                      rightPanelMode === "edit-common" && hasExistingCommonData
+                        ? "view-common"
+                        : "none"
+                    )
+                  }
+                />
+              )}
+
+            {rightPanelMode === "view-common" && commonData && (
+              <CommonDataViewer
+                data={commonData}
+                onPreviewMedia={onPreviewMedia}
+                onEdit={onSaveCommonData ? () => setRightPanelMode("edit-common") : undefined}
+                onClose={() => setRightPanelMode("none")}
+              />
+            )}
           </div>
         )}
       </div>
