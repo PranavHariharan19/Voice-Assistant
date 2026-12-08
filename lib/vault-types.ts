@@ -26,7 +26,16 @@ export interface TimelineDraft {
   attachments: VaultAttachment[];
 }
 
-export interface CommonData {
+export interface CommonDataEntry {
+  id: string;
+  title?: string;
+  text: string;
+  attachments: VaultAttachment[];
+  createdAt: string;
+}
+
+export interface CommonDataDraft {
+  title: string;
   text: string;
   attachments: VaultAttachment[];
 }
@@ -36,16 +45,32 @@ export interface DecryptedVaultData {
   category: VaultCategory;
   attachments: VaultAttachment[];
   timelineEntries: TimelineEntry[];
-  commonData?: CommonData;
+  commonDataEntries: CommonDataEntry[];
 }
 
-export function createEmptyCommonData(): CommonData {
-  return { text: "", attachments: [] };
+export function createEmptyCommonDataDraft(): CommonDataDraft {
+  return { title: "", text: "", attachments: [] };
 }
 
-export function hasCommonData(commonData?: CommonData | null): boolean {
-  if (!commonData) return false;
-  return Boolean(commonData.text.trim() || commonData.attachments.length > 0);
+export function hasCommonDataDraftContent(draft?: CommonDataDraft | null): boolean {
+  if (!draft) return false;
+  return Boolean(
+    draft.title.trim() || draft.text.trim() || draft.attachments.length > 0
+  );
+}
+
+export function buildCommonDataEntryFromDraft(
+  draft: CommonDataDraft,
+  existingId?: string,
+  existingCreatedAt?: string
+): CommonDataEntry {
+  return {
+    id: existingId || `cd_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+    title: draft.title.trim() || undefined,
+    text: draft.text.trim(),
+    attachments: draft.attachments,
+    createdAt: existingCreatedAt || new Date().toISOString(),
+  };
 }
 
 export function getTodayDateInput(): string {
@@ -181,28 +206,55 @@ export function parseDecryptedContent(raw: string): DecryptedVaultData {
               ? "receipt"
               : "note");
 
-        const commonData: CommonData | undefined =
-          parsed.commonData && typeof parsed.commonData === "object"
-            ? {
-                text: parsed.commonData.text || "",
-                attachments: Array.isArray(parsed.commonData.attachments)
-                  ? parsed.commonData.attachments
-                  : [],
-              }
-            : category === "timeline" &&
-                (parsed.text || (Array.isArray(parsed.attachments) && parsed.attachments.length > 0))
-              ? {
-                  text: parsed.text || "",
-                  attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
-                }
-              : undefined;
+        let commonDataEntries: CommonDataEntry[] = [];
+        if (Array.isArray(parsed.commonDataEntries)) {
+          commonDataEntries = parsed.commonDataEntries.map(
+            (entry: Partial<CommonDataEntry>, idx: number) => ({
+              id: entry.id || `cd_migrated_${idx}`,
+              title: entry.title || undefined,
+              text: entry.text || "",
+              attachments: Array.isArray(entry.attachments) ? entry.attachments : [],
+              createdAt: entry.createdAt || new Date().toISOString(),
+            })
+          );
+        } else if (
+          parsed.commonData &&
+          typeof parsed.commonData === "object" &&
+          (parsed.commonData.text?.trim() ||
+            (Array.isArray(parsed.commonData.attachments) &&
+              parsed.commonData.attachments.length > 0))
+        ) {
+          commonDataEntries = [
+            {
+              id: "cd_migrated_0",
+              text: parsed.commonData.text || "",
+              attachments: Array.isArray(parsed.commonData.attachments)
+                ? parsed.commonData.attachments
+                : [],
+              createdAt: new Date().toISOString(),
+            },
+          ];
+        } else if (
+          category === "timeline" &&
+          (parsed.text?.trim() ||
+            (Array.isArray(parsed.attachments) && parsed.attachments.length > 0))
+        ) {
+          commonDataEntries = [
+            {
+              id: "cd_migrated_legacy",
+              text: parsed.text || "",
+              attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+              createdAt: new Date().toISOString(),
+            },
+          ];
+        }
 
         return {
           text: parsed.text || "",
           category,
           attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
           timelineEntries,
-          commonData,
+          commonDataEntries,
         };
       }
     }
@@ -213,6 +265,7 @@ export function parseDecryptedContent(raw: string): DecryptedVaultData {
     category: "note",
     attachments: [],
     timelineEntries: [],
+    commonDataEntries: [],
   };
 }
 

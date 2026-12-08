@@ -5,12 +5,14 @@ import {
   VaultAttachment,
   TimelineEntry,
   TimelineDraft,
-  CommonData,
+  CommonDataEntry,
+  CommonDataDraft,
   createEmptyTimelineDraft,
-  createEmptyCommonData,
+  createEmptyCommonDataDraft,
   hasTimelineDraftContent,
-  hasCommonData,
+  hasCommonDataDraftContent,
   buildTimelineEntryFromDraft,
+  buildCommonDataEntryFromDraft,
   sortTimelineEntries,
   fileToDataUrl,
   formatTimelineDate,
@@ -447,17 +449,17 @@ export function TimelineEntryComposer({
 }
 
 function CommonDataComposer({
-  initialData,
+  initialDraft,
   isEditing,
   onSave,
   onCancel,
 }: {
-  initialData: CommonData;
+  initialDraft: CommonDataDraft;
   isEditing: boolean;
-  onSave: (data: CommonData) => Promise<void>;
+  onSave: (draft: CommonDataDraft) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [draft, setDraft] = useState<CommonData>(initialData);
+  const [draft, setDraft] = useState<CommonDataDraft>(initialDraft);
   const [isUploading, setIsUploading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
@@ -482,19 +484,16 @@ function CommonDataComposer({
   }
 
   async function handleSubmit() {
-    if (!isEditing && !hasCommonData(draft)) return;
+    if (!hasCommonDataDraftContent(draft)) return;
     setIsSaving(true);
     try {
-      await onSave({
-        text: draft.text.trim(),
-        attachments: draft.attachments,
-      });
+      await onSave(draft);
     } finally {
       setIsSaving(false);
     }
   }
 
-  const canSave = (isEditing || hasCommonData(draft)) && !isUploading && !isSaving;
+  const canSave = hasCommonDataDraftContent(draft) && !isUploading && !isSaving;
 
   return (
     <div className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 space-y-4">
@@ -513,10 +512,23 @@ function CommonDataComposer({
 
       <div>
         <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1">
+          Title / Label (Optional)
+        </label>
+        <input
+          type="text"
+          value={draft.title}
+          onChange={(e) => setDraft((prev) => ({ ...prev, title: e.target.value }))}
+          placeholder="e.g. Policy Terms, Contacts, Reference Docs"
+          className="w-full bg-white border border-gray-200 rounded-xl px-3.5 py-2.5 text-xs font-medium text-[#17211F] focus:outline-none focus:ring-2 focus:ring-[#00A19B]/50"
+        />
+      </div>
+
+      <div>
+        <label className="text-[11px] font-bold text-[#17211F]/60 uppercase ml-1 block mb-1">
           Text / Shared Notes
         </label>
         <textarea
-          rows={5}
+          rows={4}
           value={draft.text}
           onChange={(e) => setDraft((prev) => ({ ...prev, text: e.target.value }))}
           placeholder="Add shared notes, summary details, instructions, or reference info for this timeline..."
@@ -574,7 +586,7 @@ function CommonDataComposer({
           onClick={handleSubmit}
           className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[#00A19B] text-white hover:bg-[#008984] shadow-sm shadow-[#00A19B]/20 transition-colors disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
         >
-          {isSaving ? "Saving..." : "Save Common Data"}
+          {isSaving ? "Saving..." : isEditing ? "Update Common Data" : "Save Common Data"}
         </button>
       </div>
     </div>
@@ -582,30 +594,48 @@ function CommonDataComposer({
 }
 
 function CommonDataViewer({
-  data,
+  entries,
   onPreviewMedia,
-  onEdit,
+  onAddNew,
+  onEditEntry,
+  onDeleteEntry,
   onClose,
 }: {
-  data: CommonData;
+  entries: CommonDataEntry[];
   onPreviewMedia: (att: VaultAttachment) => void;
-  onEdit?: () => void;
+  onAddNew?: () => void;
+  onEditEntry?: (entry: CommonDataEntry) => void;
+  onDeleteEntry?: (id: string) => Promise<void>;
   onClose: () => void;
 }) {
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  async function handleConfirmDelete(id: string) {
+    if (!onDeleteEntry) return;
+    setDeletingId(id);
+    try {
+      await onDeleteEntry(id);
+      setConfirmDeleteId(null);
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
   return (
-    <div className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 sm:p-5 space-y-4">
+    <div className="space-y-4">
       <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-gray-200/80">
         <span className="text-xs font-bold uppercase tracking-wider text-[#00A19B]">
-          Common Data
+          Common Data ({entries.length})
         </span>
         <div className="flex items-center gap-2">
-          {onEdit && (
+          {onAddNew && (
             <button
               type="button"
-              onClick={onEdit}
-              className="px-3 py-1 rounded-lg bg-white border border-gray-200 hover:border-[#00A19B] text-xs font-bold text-gray-700 hover:text-[#00A19B] transition-colors cursor-pointer"
+              onClick={onAddNew}
+              className="px-3 py-1 rounded-lg bg-[#00A19B] text-white hover:bg-[#008984] text-xs font-bold transition-colors cursor-pointer"
             >
-              Edit
+              + Add
             </button>
           )}
           <button
@@ -618,22 +648,98 @@ function CommonDataViewer({
         </div>
       </div>
 
-      {data.text && (
-        <div className="bg-white rounded-xl p-4 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed border border-gray-200/80">
-          {data.text}
+      {entries.length === 0 ? (
+        <div className="py-10 text-center text-sm text-gray-400 font-medium">
+          No common data entries yet.
         </div>
-      )}
+      ) : (
+        <div className="space-y-4">
+          {entries.map((entry) => (
+            <div
+              key={entry.id}
+              className="bg-gray-50/90 border border-gray-200 rounded-2xl p-4 space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  {entry.title ? (
+                    <h4 className="text-sm font-bold text-[#17211F] break-words">
+                      {entry.title}
+                    </h4>
+                  ) : (
+                    <span className="text-[11px] font-semibold text-gray-400">
+                      Added{" "}
+                      {new Date(entry.createdAt).toLocaleDateString("en-GB")}
+                    </span>
+                  )}
+                </div>
 
-      {data.attachments.length > 0 && (
-        <div className="space-y-2">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400 block">
-            Attached Media & Documents ({data.attachments.length})
-          </span>
-          <AttachmentDisplayGrid
-            attachments={data.attachments}
-            onPreviewMedia={onPreviewMedia}
-            singleColumnImages
-          />
+                {(onEditEntry || onDeleteEntry) && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {confirmDeleteId === entry.id ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={deletingId === entry.id}
+                          onClick={() => handleConfirmDelete(entry.id)}
+                          className="px-2 py-1 rounded-lg bg-red-500 text-white text-[11px] font-bold hover:bg-red-600 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          {deletingId === entry.id ? "..." : "Remove"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          className="px-2 py-1 rounded-lg bg-white border border-gray-200 text-gray-600 text-[11px] font-bold hover:bg-gray-100 transition-colors cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        {onEditEntry && (
+                          <button
+                            type="button"
+                            onClick={() => onEditEntry(entry)}
+                            className="p-1.5 text-gray-400 hover:text-[#00A19B] bg-white border border-gray-200 rounded-lg transition-colors cursor-pointer"
+                            title="Edit common data entry"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
+                              <path d="M12.146.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1 0 .708l-10 10a.5.5 0 0 1-.168.11l-5 2a.5.5 0 0 1-.65-.65l2-5a.5.5 0 0 1 .11-.168l10-10zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z" />
+                            </svg>
+                          </button>
+                        )}
+                        {onDeleteEntry && (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(entry.id)}
+                            className="p-1.5 text-gray-400 hover:text-red-500 bg-white border border-gray-200 rounded-lg transition-colors cursor-pointer"
+                            title="Delete common data entry"
+                          >
+                            <svg xmlns="http://www.w3.org/2000/svg" width="12" height="12" fill="currentColor" viewBox="0 0 16 16">
+                              <path d="M4.646 4.646a.5.5 0 0 1 .708 0L8 7.293l2.646-2.647a.5.5 0 0 1 .708.708L8.707 8l2.647 2.646a.5.5 0 0 1-.708.708L8 8.707l-2.646 2.647a.5.5 0 0 1-.708-.708L7.293 8 4.646 5.354a.5.5 0 0 1 0-.708z" />
+                            </svg>
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {entry.text && (
+                <div className="bg-white rounded-xl p-3.5 text-sm text-gray-800 whitespace-pre-wrap leading-relaxed border border-gray-200/80">
+                  {entry.text}
+                </div>
+              )}
+
+              {entry.attachments.length > 0 && (
+                <AttachmentDisplayGrid
+                  attachments={entry.attachments}
+                  onPreviewMedia={onPreviewMedia}
+                  singleColumnImages
+                />
+              )}
+            </div>
+          ))}
         </div>
       )}
     </div>
@@ -785,28 +891,29 @@ type RightPanelMode = "none" | "add-entry" | "add-common" | "view-common" | "edi
 
 interface TimelineViewerProps {
   entries: TimelineEntry[];
-  commonData?: CommonData;
+  commonDataEntries?: CommonDataEntry[];
   onPreviewMedia: (att: VaultAttachment) => void;
   onQuickAppend?: (entry: TimelineEntry) => Promise<void>;
-  onSaveCommonData?: (data: CommonData) => Promise<void>;
+  onSaveCommonDataEntries?: (entries: CommonDataEntry[]) => Promise<void>;
 }
 
 export function TimelineViewer({
   entries,
-  commonData,
+  commonDataEntries = [],
   onPreviewMedia,
   onQuickAppend,
-  onSaveCommonData,
+  onSaveCommonDataEntries,
 }: TimelineViewerProps) {
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [rightPanelMode, setRightPanelMode] = useState<RightPanelMode>("none");
+  const [editingCommonEntry, setEditingCommonEntry] = useState<CommonDataEntry | null>(null);
   const [quickDraft, setQuickDraft] = useState<TimelineDraft>(() =>
     createEmptyTimelineDraft()
   );
   const [isSavingQuickAdd, setIsSavingQuickAdd] = useState(false);
   const [searchFilter, setSearchFilter] = useState("");
 
-  const hasExistingCommonData = hasCommonData(commonData);
+  const hasExistingCommonData = commonDataEntries.length > 0;
   const hasRightPanel = rightPanelMode !== "none";
 
   const sortedEntries = sortTimelineEntries(entries, sortOrder).filter((entry) => {
@@ -840,10 +947,34 @@ export function TimelineViewer({
     }
   }
 
-  async function handleSaveCommon(nextData: CommonData) {
-    if (!onSaveCommonData) return;
-    await onSaveCommonData(nextData);
-    setRightPanelMode(hasCommonData(nextData) ? "view-common" : "none");
+  async function handleSaveCommonDraft(draft: CommonDataDraft) {
+    if (!onSaveCommonDataEntries) return;
+    let updated: CommonDataEntry[];
+    if (rightPanelMode === "edit-common" && editingCommonEntry) {
+      const editedEntry = buildCommonDataEntryFromDraft(
+        draft,
+        editingCommonEntry.id,
+        editingCommonEntry.createdAt
+      );
+      updated = commonDataEntries.map((e) =>
+        e.id === editingCommonEntry.id ? editedEntry : e
+      );
+    } else {
+      const newEntry = buildCommonDataEntryFromDraft(draft);
+      updated = [...commonDataEntries, newEntry];
+    }
+    await onSaveCommonDataEntries(updated);
+    setEditingCommonEntry(null);
+    setRightPanelMode(updated.length > 0 ? "view-common" : "none");
+  }
+
+  async function handleDeleteCommonEntry(id: string) {
+    if (!onSaveCommonDataEntries) return;
+    const updated = commonDataEntries.filter((e) => e.id !== id);
+    await onSaveCommonDataEntries(updated);
+    if (updated.length === 0) {
+      setRightPanelMode("none");
+    }
   }
 
   return (
@@ -888,44 +1019,49 @@ export function TimelineViewer({
             {sortOrder === "asc" ? "Oldest First" : "Newest First"}
           </button>
 
-          {onSaveCommonData && (
-            hasExistingCommonData ? (
-              <button
-                type="button"
-                onClick={() =>
-                  setRightPanelMode(
-                    rightPanelMode === "view-common" || rightPanelMode === "edit-common"
-                      ? "none"
-                      : "view-common"
-                  )
-                }
-                className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+          {onSaveCommonDataEntries && hasExistingCommonData && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCommonEntry(null);
+                setRightPanelMode(
                   rightPanelMode === "view-common" || rightPanelMode === "edit-common"
-                    ? "bg-[#17211F] text-white"
-                    : "bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20"
-                }`}
-              >
-                {rightPanelMode === "view-common" || rightPanelMode === "edit-common"
-                  ? "Hide Common Data"
-                  : "View Common Data"}
-              </button>
-            ) : (
-              rightPanelMode !== "add-common" && (
-                <button
-                  type="button"
-                  onClick={() => setRightPanelMode("add-common")}
-                  className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20 transition-colors cursor-pointer"
-                >
-                  Add Common Data
-                </button>
-              )
-            )
+                    ? "none"
+                    : "view-common"
+                );
+              }}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                rightPanelMode === "view-common" || rightPanelMode === "edit-common"
+                  ? "bg-[#17211F] text-white"
+                  : "bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20"
+              }`}
+            >
+              {rightPanelMode === "view-common" || rightPanelMode === "edit-common"
+                ? "Hide Common Data"
+                : "View Common Data"}
+            </button>
+          )}
+
+          {onSaveCommonDataEntries && rightPanelMode !== "add-common" && (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCommonEntry(null);
+                setRightPanelMode("add-common");
+              }}
+              className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B]/10 text-[#00A19B] hover:bg-[#00A19B]/20 transition-colors cursor-pointer"
+            >
+              Add Common Data
+            </button>
           )}
 
           {onQuickAppend && rightPanelMode !== "add-entry" && (
             <button
               type="button"
-              onClick={() => setRightPanelMode("add-entry")}
+              onClick={() => {
+                setEditingCommonEntry(null);
+                setRightPanelMode("add-entry");
+              }}
               className="px-4 py-2 rounded-xl text-xs font-bold bg-[#00A19B] text-white shadow-sm shadow-[#00A19B]/25 hover:bg-[#008984] transition-colors cursor-pointer"
             >
               Add Entry
@@ -976,30 +1112,56 @@ export function TimelineViewer({
             )}
 
             {(rightPanelMode === "add-common" || rightPanelMode === "edit-common") &&
-              onSaveCommonData && (
+              onSaveCommonDataEntries && (
                 <CommonDataComposer
-                  initialData={
-                    rightPanelMode === "edit-common" && commonData
-                      ? commonData
-                      : createEmptyCommonData()
+                  key={
+                    rightPanelMode === "edit-common" && editingCommonEntry
+                      ? editingCommonEntry.id
+                      : "new-common"
+                  }
+                  initialDraft={
+                    rightPanelMode === "edit-common" && editingCommonEntry
+                      ? {
+                          title: editingCommonEntry.title || "",
+                          text: editingCommonEntry.text,
+                          attachments: editingCommonEntry.attachments,
+                        }
+                      : createEmptyCommonDataDraft()
                   }
                   isEditing={rightPanelMode === "edit-common"}
-                  onSave={handleSaveCommon}
-                  onCancel={() =>
+                  onSave={handleSaveCommonDraft}
+                  onCancel={() => {
+                    setEditingCommonEntry(null);
                     setRightPanelMode(
-                      rightPanelMode === "edit-common" && hasExistingCommonData
-                        ? "view-common"
-                        : "none"
-                    )
-                  }
+                      hasExistingCommonData ? "view-common" : "none"
+                    );
+                  }}
                 />
               )}
 
-            {rightPanelMode === "view-common" && commonData && (
+            {rightPanelMode === "view-common" && (
               <CommonDataViewer
-                data={commonData}
+                entries={commonDataEntries}
                 onPreviewMedia={onPreviewMedia}
-                onEdit={onSaveCommonData ? () => setRightPanelMode("edit-common") : undefined}
+                onAddNew={
+                  onSaveCommonDataEntries
+                    ? () => {
+                        setEditingCommonEntry(null);
+                        setRightPanelMode("add-common");
+                      }
+                    : undefined
+                }
+                onEditEntry={
+                  onSaveCommonDataEntries
+                    ? (entry) => {
+                        setEditingCommonEntry(entry);
+                        setRightPanelMode("edit-common");
+                      }
+                    : undefined
+                }
+                onDeleteEntry={
+                  onSaveCommonDataEntries ? handleDeleteCommonEntry : undefined
+                }
                 onClose={() => setRightPanelMode("none")}
               />
             )}
